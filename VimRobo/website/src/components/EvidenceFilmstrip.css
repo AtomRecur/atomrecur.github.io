@@ -1,0 +1,24 @@
+.evidence-filmstrip { --frame-width: 128px; --frame-gap: 10px; --edge-fade: 96px; min-width: 0; padding: 0 0 8px; }
+.filmstrip-toolbar { padding: 2px 32px 14px; }
+.filmstrip-heading { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--text-2); }
+.filmstrip-heading > i { width: 6px; height: 6px; border-radius: 50%; background: var(--case-accent); box-shadow: 0 0 10px var(--case-accent); }
+.filmstrip-heading small { font: 11px var(--mono); color: var(--text-3); margin-left: 4px; }
+.filmstrip-viewport { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; cursor: grab; user-select: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--edge-fade), #000 calc(100% - var(--edge-fade)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--edge-fade), #000 calc(100% - var(--edge-fade)), transparent); }
+.filmstrip-viewport::-webkit-scrollbar { display: none; }
+.evidence-filmstrip .filmstrip-viewport[tabindex]:focus-visible { -webkit-mask-image: none; mask-image: none; outline-offset: -2px; }
+.filmstrip-viewport[data-dragging="true"] { cursor: grabbing; }
+.filmstrip-track { display: flex; width: max-content; padding: 17px 0; margin-left: 28px; position: relative; background: rgb(3 6 10 / .55); }
+.filmstrip-track::before, .filmstrip-track::after { content: ""; position: absolute; left: 0; right: 0; height: 6px; background: linear-gradient(90deg, rgb(196 220 236 / .14) 0 8px, transparent 8px) 0 0 / calc((var(--frame-width) + var(--frame-gap)) / 14) 6px repeat-x; pointer-events: none; }
+.filmstrip-track::before { top: 3px; }
+.filmstrip-track::after { bottom: 3px; }
+.filmstrip-group { display: flex; flex: none; gap: var(--frame-gap); padding-right: var(--frame-gap); }
+.filmstrip-frame { width: var(--frame-width); flex: 0 0 var(--frame-width); margin: 0; overflow: hidden; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line-2); transition: border-color .25s, transform .25s var(--ease-out); }
+.filmstrip-frame:hover { border-color: color-mix(in srgb, var(--case-accent) 50%, transparent); transform: translateY(-2px); }
+.filmstrip-image { width: 100%; aspect-ratio: 480/402; overflow: hidden; background: linear-gradient(130deg, var(--surface-4), var(--surface-2)); }
+.filmstrip-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.filmstrip-frame figcaption { padding: 7px 8px 8px; background: var(--surface-2); }
+.filmstrip-frame-meta { display: flex; align-items: center; justify-content: space-between; color: var(--case-accent); font: 10px/1.2 var(--mono); letter-spacing: .02em; margin-bottom: 5px; }
+.filmstrip-frame-meta > span { color: var(--text-4); font-size: 10px; }
+.filmstrip-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; min-height: 28px; font-size: 10.5px; line-height: 14px; color: var(--text-2); overflow: hidden; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .evidence-filmstrip { --frame-width: 120px; --frame-gap: 9px; --edge-fade: 48px; } .filmstrip-toolbar { padding-inline: 22px; } .filmstrip-track { margin-left: 22px; } }
+@media (max-width: 420px) { .evidence-filmstrip { --frame-width: 112px; --frame-gap: 8px; --edge-fade: 28px; } .filmstrip-toolbar { padding-inline: 18px; } .filmstrip-track { margin-left: 18px; } }

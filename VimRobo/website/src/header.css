@@ -1,0 +1,166 @@
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  width: 100%;
+  height: var(--site-header-height);
+  background: rgb(5 8 12 / .72);
+  border-bottom: 1px solid var(--line);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+}
+
+.site-header-inner {
+  width: calc(100% - var(--gutter) * 2);
+  max-width: 1800px;
+  height: 100%;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+}
+
+.site-navigation {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 28px;
+}
+
+.header-sections,
+.header-resources {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+}
+
+.header-sections a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.header-sections a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 9px;
+  height: 1px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform .25s var(--ease-out);
+}
+
+.header-sections a:hover { color: var(--text); }
+.header-sections a:hover::after { transform: scaleX(1); }
+
+.header-resources {
+  gap: 6px;
+  padding-left: 24px;
+  border-left: 1px solid var(--line-2);
+}
+
+.header-resource {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--text-2);
+  font: 500 13px var(--sans);
+  white-space: nowrap;
+  transition: color .2s, background .2s, border-color .2s;
+}
+
+a.header-resource:hover {
+  color: var(--text);
+  border-color: var(--line-3);
+  background: rgb(255 255 255 / .04);
+}
+
+.header-resource-primary {
+  margin-left: 6px;
+  padding-inline: 17px;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgb(159 230 210 / .2), 0 6px 22px -6px rgb(159 230 210 / .45);
+}
+
+a.header-resource-primary:hover {
+  color: var(--accent-ink);
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+}
+
+.pending-resource { color: var(--text-3); cursor: default; }
+
+.resource-tooltip {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  color: var(--text-2);
+  background: var(--surface-3);
+  box-shadow: 0 8px 24px #0006;
+  font: 12px var(--sans);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s;
+}
+
+.pending-resource:hover .resource-tooltip,
+.header-resource:focus-visible .resource-tooltip { opacity: 1; }
+
+@media (max-width: 1100px) {
+  .site-navigation { gap: 20px; }
+  .header-sections { gap: 20px; }
+  .header-resources { padding-left: 16px; gap: 4px; }
+  .header-resource { padding-inline: 10px; }
+}
+
+@media (max-width: 800px) {
+  .site-header-inner { gap: 20px; }
+  .site-header .wordmark { font-size: 28px; }
+  .site-navigation { gap: 16px; }
+  .header-sections { gap: 16px; }
+  .header-sections a { font-size: 13px; }
+  .header-resources { padding-left: 12px; gap: 2px; }
+  .header-resource { font-size: 12px; gap: 6px; padding-inline: 8px; }
+  .resource-arrow { display: none; }
+}
+
+@media (max-width: 700px) {
+  :root { --site-header-height: 112px; }
+  .site-header-inner { position: relative; align-items: flex-start; padding-top: 17px; }
+  .header-sections a { min-height: 30px; font-size: 13px; }
+  .header-sections a::after { bottom: 2px; }
+  .header-resources { position: absolute; right: 0; bottom: 12px; gap: 8px; padding-left: 0; border-left: 0; }
+  .header-resource { min-height: 36px; padding-inline: 12px; font-size: 12px; }
+  .header-resource-primary { margin-left: 2px; }
+}
+
+@media (max-width: 360px) {
+  .site-header-inner { gap: 12px; }
+  .site-header .wordmark { font-size: 26px; }
+  .header-sections { gap: 12px; }
+  .header-resources { gap: 4px; }
+  .header-resource { padding-inline: 8px; font-size: 11px; gap: 5px; }
+  .header-resource > svg { width: 14px; height: 14px; }
+}
