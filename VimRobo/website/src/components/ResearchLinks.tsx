@@ -9,18 +9,12 @@ const links = [
 
 export default function ResearchLinks() {
   return <div className="header-resources" role="group" aria-label="Research resources">
-    {links.map(({ label, url, Icon }) => url ? (
-      <a className={`header-resource${label === "GitHub" ? " header-resource-primary" : ""}`} key={label} href={url} target="_blank" rel="noreferrer">
+    {links.map(({ label, url, Icon }) => (
+      <a className="header-resource" key={label} href={url} target="_blank" rel="noreferrer">
         <Icon size={16} aria-hidden="true" />
         <span>{label}</span>
         <ArrowUpRight className="resource-arrow" size={13} aria-hidden="true" />
       </a>
-    ) : (
-      <span className="header-resource pending-resource" key={label} role="link" aria-disabled="true" aria-label={`${label} — coming soon`} tabIndex={0}>
-        <Icon size={16} aria-hidden="true" />
-        <span>{label}</span>
-        <span className="resource-tooltip" aria-hidden="true">Coming soon</span>
-      </span>
     ))}
   </div>;
 }

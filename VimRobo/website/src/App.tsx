@@ -69,9 +69,9 @@ export default function App() {
             <div className="footer-column">
               <h4>Resources</h4>
               <ul>
-                {footerLinks.map(({ label, url }) => <li key={label}>{url
-                  ? <a href={url} target="_blank" rel="noreferrer">{label}<ArrowUpRight size={13} aria-hidden="true"/></a>
-                  : <span>{label} · soon</span>}</li>)}
+                {footerLinks.map(({ label, url }) => (
+                  <li key={label}><a href={url} target="_blank" rel="noreferrer">{label}<ArrowUpRight size={13} aria-hidden="true"/></a></li>
+                ))}
               </ul>
             </div>
           </div>

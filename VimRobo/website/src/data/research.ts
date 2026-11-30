@@ -146,15 +146,25 @@ export const benchmarkResults: Record<"4B" | "9B", ResultRow[]> = {
     },
   ],
 };
+const paperTitle = "VimRobo: Empowering Spatio-Temporal Reasoning over Long-Horizon Embodied Experience via In-Context Scene Relation Reconstruction";
+const paperUrl = "https://arxiv.org/abs/2611.37268";
+
 export const research = {
-  title:
-    "VimRobo: Unifying Spatio-Temporal Reasoning over Embodied Experience via In-Context Evidence Integration",
+  title: paperTitle,
   abstract:
     "Retrieving and reasoning over long-horizon embodied experience is essential for robots. Existing approaches often separate visual observations from trajectory context, overlook spatio-temporal constraints, and lack task-aware memory organization. We introduce VimRobo for online, in-context reconstruction of task-relevant scene relations. Visual and Motion Memory Construction pairs indexed visual observations with global trajectory context, while Multi-Perspective Memory Retrieval selects evidence under semantic, spatial, and temporal constraints. Task-Specific Graph Initialization selects embodied skills to guide retrieval and visual verification. In-Context Graph Reasoning and Evolution organizes observations and perceptual summaries into a trajectory-grounded evidence graph to recover scene relations and guide further retrieval. We train retrieval and reasoning through reinforcement learning with answer-type-specific rewards. We also develop a RoboMem Question-Answer Synthesis pipeline using cross-segment instance links and relation constraints, and construct RoboMemBench for multi-instance reasoning. Experiments on NaVQA and RoboMemBench demonstrate gains over baselines in both descriptive and spatio-temporal reasoning.",
-  bibtex: null as string | null,
+  bibtex: `@misc{wang2026vimroboempoweringspatiotemporalreasoning,
+  title = {${paperTitle}},
+  author = {Qiuchen Wang and Shunyu Liu and Junjie Zhang and Yilun Kong and Zheng Zhang and Dacheng Tao},
+  year = {2026},
+  eprint = {2611.37268},
+  archivePrefix = {arXiv},
+  primaryClass = {cs.CV},
+  url = {${paperUrl}},
+}`,
   links: {
-    paper: null as string | null,
-    huggingface: "https://huggingface.co/collections/AtomRecur/vimrobo" as string | null,
-    code: "https://github.com/AtomRecur/VimRobo" as string | null,
+    paper: paperUrl,
+    huggingface: "https://huggingface.co/collections/AtomRecur/vimrobo",
+    code: "https://github.com/AtomRecur/VimRobo",
   },
 };

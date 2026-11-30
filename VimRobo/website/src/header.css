@@ -68,65 +68,27 @@
 }
 
 .header-resource {
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   min-height: 38px;
   padding: 0 13px;
-  border: 1px solid transparent;
+  border: 1px solid var(--line-2);
   border-radius: 999px;
+  background: var(--surface);
   color: var(--text-2);
   font: 500 13px var(--sans);
   white-space: nowrap;
   transition: color .2s, background .2s, border-color .2s;
 }
 
-a.header-resource:hover {
-  color: var(--text);
-  border-color: var(--line-3);
-  background: rgb(255 255 255 / .04);
+.header-resource:hover,
+.header-resource:focus-visible {
+  color: var(--accent-2);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
 }
-
-.header-resource-primary {
-  margin-left: 6px;
-  padding-inline: 17px;
-  color: var(--accent-ink);
-  background: var(--accent);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px rgb(159 230 210 / .2), 0 6px 22px -6px rgb(159 230 210 / .45);
-}
-
-a.header-resource-primary:hover {
-  color: var(--accent-ink);
-  background: var(--accent-2);
-  border-color: var(--accent-2);
-}
-
-.pending-resource { color: var(--text-3); cursor: default; }
-
-.resource-tooltip {
-  position: absolute;
-  z-index: 1;
-  top: calc(100% + 12px);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 8px 11px;
-  border: 1px solid var(--line-2);
-  border-radius: 6px;
-  color: var(--text-2);
-  background: var(--surface-3);
-  box-shadow: 0 8px 24px #0006;
-  font: 12px var(--sans);
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity .15s;
-}
-
-.pending-resource:hover .resource-tooltip,
-.header-resource:focus-visible .resource-tooltip { opacity: 1; }
 
 @media (max-width: 1100px) {
   .site-navigation { gap: 20px; }
@@ -153,7 +115,6 @@ a.header-resource-primary:hover {
   .header-sections a::after { bottom: 2px; }
   .header-resources { position: absolute; right: 0; bottom: 12px; gap: 8px; padding-left: 0; border-left: 0; }
   .header-resource { min-height: 36px; padding-inline: 12px; font-size: 12px; }
-  .header-resource-primary { margin-left: 2px; }
 }
 
 @media (max-width: 360px) {

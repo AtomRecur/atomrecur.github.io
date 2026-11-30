@@ -214,9 +214,8 @@ main { width: 100%; }
 .citation { margin-top: 0; border: 1px solid var(--line-2); border-radius: var(--radius-lg); background: rgb(8 13 19 / .85); overflow: hidden; }
 .citation-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px 14px 22px; border-bottom: 1px solid var(--line); color: var(--text-2); font: 12px var(--mono); letter-spacing: .06em; }
 .citation-copy { display: flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); color: var(--text-2); font: 12px var(--sans); }
-.citation-copy:hover:not(:disabled) { color: var(--accent-2); border-color: var(--accent-line); }
+.citation-copy:hover { color: var(--accent-2); border-color: var(--accent-line); }
 .citation pre { margin: 0; padding: 22px; overflow-x: auto; color: var(--text-2); font: 13px/1.75 var(--mono); }
-.citation-empty { padding: 26px 22px; color: var(--text-3); font-size: 14px; line-height: 1.7; }
 
 /* Scatter-and-gather field (engine/particleField). */
 .particle-field { position: fixed; inset: 0; z-index: -1; width: 100vw; height: 100vh; pointer-events: none; }
