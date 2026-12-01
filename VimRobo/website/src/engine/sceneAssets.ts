@@ -21,7 +21,7 @@ const shellScene: LayerScene = {
 const cache = new Map<string, Promise<unknown>>();
 export const sceneAssetURL = (path: string) => new URL(path, document.baseURI).href;
 
-function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+export function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
   let promise = cache.get(key) as Promise<T> | undefined;
   if (!promise) {
     promise = load().catch(error => { cache.delete(key); throw error; });
@@ -48,9 +48,8 @@ async function bytes(path: string, priority: RequestPriority = "high") {
   throw failure;
 }
 
-function cloud(file: string, priority: RequestPriority = "auto") {
-  return cached(file, async () => {
-    let buffer = await bytes(optimized + file, priority);
+export async function gunzipped(path: string, priority: RequestPriority) {
+    let buffer = await bytes(path, priority);
     const signature = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 2));
     // Some CDNs transparently decompress; accept either representation.
     if (signature[0] === 0x1f && signature[1] === 0x8b) {
@@ -61,11 +60,14 @@ function cloud(file: string, priority: RequestPriority = "auto") {
         buffer = gunzipSync(new Uint8Array(buffer)).slice().buffer as ArrayBuffer;
       }
     }
-    return decodePointCloud(buffer);
-  });
+    return buffer;
 }
 
-function mapImage(path: string, priority: RequestPriority = "auto") {
+function cloud(file: string, priority: RequestPriority = "auto") {
+  return cached(file, async () => decodePointCloud(await gunzipped(optimized + file, priority)));
+}
+
+export function mapImage(path: string, priority: RequestPriority = "auto") {
   return cached(path, async () => {
     const data = await bytes(path, priority);
     const url = URL.createObjectURL(new Blob([data], { type: "image/webp" }));

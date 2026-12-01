@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Line, OrbitControls } from "@react-three/drei";
 import { Box, Network, Pause, Play, RotateCcw } from "lucide-react";
@@ -16,7 +16,19 @@ import FrameworkDock from "./FrameworkDock";
 import { heroFraming } from "../engine/heroFraming";
 import ContextGraph from "./ContextGraph";
 import SceneTelemetry from "./SceneTelemetry";
+import { robotSpot, robotTier, robotWave } from "../engine/robotDog";
+import type { RobotTier } from "../engine/robotDog";
 import "./SandboxPresentation.css";
+
+const RobotDog = lazy(() => import("./RobotDog"));
+
+/** The robot is decoration: whatever goes wrong with it, the recorded scene stays. */
+class RobotBoundary extends Component<{children:ReactNode; onError:()=>void},{failed:boolean}> {
+  state={failed:false};
+  static getDerivedStateFromError(){return {failed:true};}
+  componentDidCatch(error:Error){console.warn("VimRobo: continuing without the robot",error);this.props.onError();}
+  render(){return this.state.failed?null:this.props.children;}
+}
 
 const PALETTE = { environment: "#abc6d8", scan: "#7ddbd5", reasoning: "#dfc596" };
 // Spread the six fixed anchors across the map, including on narrow screens.
@@ -89,12 +101,16 @@ const RecordedSurfaces = memo(function RecordedSurfaces({cloud,pointSize}:{cloud
   },[cloud]);
   const material=useMemo(()=>new THREE.ShaderMaterial({
     vertexColors:true,
-    vertexShader:`uniform float uSize; uniform float uHeight; varying vec3 vColor;
-      void main(){vColor=pow(color,vec3(2.2));gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=clamp(uSize*projectionMatrix[1][1]*uHeight*.5,1.2,10.);}`,
+    vertexShader:`uniform float uSize; uniform float uHeight; uniform vec4 uRobot; uniform vec4 uSpot; varying vec3 vColor;
+      void main(){vColor=pow(color,vec3(2.2));
+        if(uRobot.w>.004){float d=distance(position.xz,uRobot.xy)-uRobot.z;vColor+=vec3(.06,.42,.85)*uRobot.w*exp(-d*d*(d>0.?60.:9.));}
+        vec3 p=position;
+        if(uSpot.w>.004){float q=distance(p.xz,uSpot.xy)/uSpot.z,k=mix(1.,smoothstep(.55,1.25,q),uSpot.w);p.y*=mix(.12,1.,k);vColor*=mix(.30,1.,k);}
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);gl_PointSize=clamp(uSize*projectionMatrix[1][1]*uHeight*.5,1.2,10.);}`,
     fragmentShader:`varying vec3 vColor; void main(){float r=length(gl_PointCoord-.5);if(r>.49)discard;gl_FragColor=vec4(vColor,1.);
       #include <colorspace_fragment>
     }`,
-    uniforms:{uSize:{value:.044},uHeight:{value:1000}},
+    uniforms:{uSize:{value:.044},uHeight:{value:1000},uRobot:robotWave,uSpot:robotSpot},
     depthWrite:true,transparent:false,toneMapped:false,
   }),[]);
   useEffect(()=>{material.uniforms.uSize.value=pointSize;},[material,pointSize]);
@@ -234,14 +250,36 @@ function LayerGuides({ scene, spread, enabled }: {scene:LayerScene; spread:RefOb
   return <group ref={group} visible={enabled}>{corners.map((points,index)=><Line key={index} points={points} color="#95b6a6" dashed dashSize={.05} gapSize={.12} lineWidth={.7} transparent opacity={.22} />)}</group>;
 }
 
-/** Ambient effects get 30 fps; controls and layer transitions request extra frames. */
-function AmbientFrames({ enabled }: {enabled:boolean}) {
+/** Ambient effects get 30 fps; controls and layer transitions request extra frames.
+ *  With the robot on a capable desktop the cadence doubles, so its gait stays smooth. */
+function AmbientFrames({ enabled, smooth }: {enabled:boolean; smooth:boolean}) {
   const invalidate=useThree(state=>state.invalidate);
   useEffect(()=>{
     if(!enabled)return;
-    const timer=window.setInterval(()=>invalidate(),1000/30);
-    return()=>window.clearInterval(timer);
-  },[enabled,invalidate]);
+    // Paced by the display: every refresh up to 60 fps, or evenly every other one for 30 fps.
+    // Due times advance by a fixed step, so a dropped refresh does not lower the average rate.
+    const step=1000/(smooth?60:30);
+    let id=0,due=0;
+    const loop=(now:number)=>{
+      if(now>=due-4){due=now-due>step?now+step:due+step;invalidate();}
+      id=requestAnimationFrame(loop);
+    };
+    id=requestAnimationFrame(loop);
+    return()=>cancelAnimationFrame(id);
+  },[enabled,smooth,invalidate]);
+  return null;
+}
+
+/** Only a scene that already draws comfortably is given the robot. */
+function RobotGate({onReady}:{onReady:(ok:boolean)=>void}) {
+  const state=useRef({last:0,frames:0,slow:0});
+  useFrame(()=>{
+    const s=state.current,now=performance.now();
+    if(s.frames<0)return;
+    if(s.last&&now-s.last<400){s.frames++;if(now-s.last>56)s.slow++;}
+    s.last=now;
+    if(s.frames>=36){const ok=s.slow<=9;s.frames=-1;onReady(ok);}
+  });
   return null;
 }
 
@@ -267,7 +305,7 @@ function CameraRig({ resetKey, reduced, overview, onDrag }: {resetKey:number; re
   return <OrbitControls ref={controls} target={[0,2.5,0]} enableZoom={false} enablePan={false} enableDamping={!reduced} dampingFactor={.07} rotateSpeed={.65} minPolarAngle={.3} maxPolarAngle={1.3} onStart={()=>onDrag(true)} onEnd={()=>onDrag(false)} />;
 }
 
-const SceneContent = memo(function SceneContent({ scenario, state, expanded, layers, overlays, reduced, assets, overview, dockRef, visible }: {assets:SceneAssets; overview:boolean;scenario:Scenario; state:ReasoningState; expanded:boolean; layers:Layers; overlays:Map<string,HTMLButtonElement>; reduced:boolean; dockRef:RefObject<HTMLDivElement|null>; visible:boolean}) {
+const SceneContent = memo(function SceneContent({ scenario, state, expanded, layers, overlays, reduced, assets, overview, dockRef, visible, robot, onRobotSlow, onRobotError }: {robot:RobotTier; onRobotSlow:()=>void; onRobotError:()=>void; assets:SceneAssets; overview:boolean;scenario:Scenario; state:ReasoningState; expanded:boolean; layers:Layers; overlays:Map<string,HTMLButtonElement>; reduced:boolean; dockRef:RefObject<HTMLDivElement|null>; visible:boolean}) {
   const scene = assets.scene;
   const layout=useMemo(()=>{
     if(!overview)return reasoningLayout;
@@ -297,6 +335,7 @@ const SceneContent = memo(function SceneContent({ scenario, state, expanded, lay
     {layers[0] && <EnvironmentLayer scene={scene} assets={assets}/>}
     <Elevation spread={spread} from={.06} to={2.55}>{layers[1]&&<ScanLayer scene={scene} cloud={assets.scan} reduced={reduced}/>}</Elevation>
     <Elevation spread={spread} from={1.85} to={5.25}>{layers[2]&&<ReasoningLayer layout={layout} scenario={scenario} state={state} scene={scene} overlays={overlays} reduced={reduced} enabled={!overview||expanded}/>}</Elevation>
+    {overview&&robot!=="off"&&<RobotBoundary onError={onRobotError}><Suspense fallback={null}><RobotDog scene={scene} spread={spread} tier={robot} onTooSlow={onRobotSlow} onError={onRobotError}/></Suspense></RobotBoundary>}
   </group>;
 });
 
@@ -322,7 +361,16 @@ export default function FloatingSandbox({scenario,state,visible=true,resetKey=0,
   const [loadAttempt,setLoadAttempt]=useState(0);
   const [profile]=useState(deviceProfile);
   const scene=assets?.scene??null;
+  const [robot,setRobot]=useState<RobotTier>("off");
+  const [robotGate,setRobotGate]=useState<"idle"|"done">("idle");
+  const wantsRobot=useMemo(()=>overview?robotTier(profile,reduced):"off",[overview,profile,reduced]);
+  useEffect(()=>{if(reduced)setRobot("off");},[reduced]);
+  const onRobotSlow=useCallback(()=>setRobot(tier=>tier==="high"?"lite":"off"),[]);
+  const onRobotError=useCallback(()=>setRobot("off"),[]);
+  const onGate=useCallback((ok:boolean)=>{setRobotGate("done");if(ok)setRobot(wantsRobot);},[wantsRobot]);
   const previewReady=!!assets?.map&&(assets?.environment?.pointCount??0)>=40000&&assets.scan.pointCount>=16000;
+  // The robot never competes with the real scene for bandwidth: it waits for the detail layers.
+  const detailReady=(assets?.environment?.pointCount??0)>=400000&&(assets?.scan.pointCount??0)>=80000&&(assets?.map?.width??0)>=2048;
   const [lost,setLost]=useState(false);
   const [dragging,setDragging]=useState(false);
   const [detailRequested,setDetailRequested]=useState(false);
@@ -379,7 +427,7 @@ export default function FloatingSandbox({scenario,state,visible=true,resetKey=0,
   },[expanded,visible,pageVisible,reduced,autoplay,dragging,frameworkHovered,frameworkFocused,scene]);
   const chooseView=(next:boolean)=>{setExpanded(next);setAutoplay(false);};
   if(lost)throw new Error("WebGL context lost");
-  return <div className={`layered-world ${overview?"overview-world":""}`} data-environment-points={assets?.environment?.pointCount??0} data-scan-points={assets?.scan.pointCount??0} data-map-width={assets?.map?.width??0} data-layout={expanded?"exploded":overview?"planar":"aligned"} data-layers={layers.map(Number).join("")}>
+  return <div className={`layered-world ${overview?"overview-world":""}`} data-environment-points={assets?.environment?.pointCount??0} data-scan-points={assets?.scan.pointCount??0} data-map-width={assets?.map?.width??0} data-layout={expanded?"exploded":overview?"planar":"aligned"} data-layers={layers.map(Number).join("")} data-robot={robot}>
     <div className="sandbox-scene">
     <Canvas
       aria-label="Three-layer environment, spatial scan, and reasoning sandbox"
@@ -389,9 +437,10 @@ export default function FloatingSandbox({scenario,state,visible=true,resetKey=0,
       onCreated={({gl})=>{gl.setClearColor("#0c181a",0);gl.domElement.addEventListener("webglcontextlost",e=>{e.preventDefault();setLost(true);},{once:true});}}
     >
       <ambientLight intensity={1.5}/><directionalLight position={[3,10,7]} intensity={2}/>
-      <AmbientFrames enabled={visible&&pageVisible&&!reduced&&(!overview||expanded)}/>
+      <AmbientFrames enabled={visible&&pageVisible&&!reduced&&(!overview||expanded)} smooth={robot==="high"}/>
+      {wantsRobot!=="off"&&robotGate==="idle"&&detailReady&&visible&&pageVisible&&expanded&&<RobotGate onReady={onGate}/>}
       {import.meta.env.DEV&&<SceneTelemetry/>}
-      {assets && <><SceneContent scenario={scenario} state={state} expanded={expanded} layers={layers} overlays={overlays} reduced={reduced} assets={assets} overview={overview} dockRef={dockRef} visible={visible&&pageVisible}/><FirstFrame onReady={onReady}/></>}
+      {assets && <><SceneContent scenario={scenario} state={state} expanded={expanded} layers={layers} overlays={overlays} reduced={reduced} assets={assets} overview={overview} dockRef={dockRef} visible={visible&&pageVisible} robot={robot} onRobotSlow={onRobotSlow} onRobotError={onRobotError}/><FirstFrame onReady={onReady}/></>}
       <CameraRig resetKey={resetKey+cameraReset} reduced={reduced} overview={overview} onDrag={handleDrag}/>
     </Canvas>
     </div>
