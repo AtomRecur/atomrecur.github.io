@@ -37,3 +37,7 @@ The overview evidence markers are illustrative and do not open image dialogs. Ca
 ## The robot in the sandbox
 
 A quadruped walks the recorded route in the hero's 3D view (`src/components/RobotDog.tsx`, `src/engine/robotDog.ts`). It is decoration and an illustration: CODa was recorded with a wheeled robot. About 107 KB (mesh, 16 small photographs, code) is requested only after the 400,000-point detail layers are on screen. Desktops draw it at up to 60 fps, phones at 30 fps; reduced motion, save-data, 2 GB or dual-core devices never load it, and a frame governor steps 60 → 30 fps → no robot when frames stay slow. Any failure (download, chunk, shader) only removes the robot. `scripts/build-robot.mjs` regenerates `public/robot/dog.vdg.gz`; the mesh derives from mujoco_menagerie's BSD-3-Clause quadruped, whose licence is kept in `public/licenses/`.
+
+## Folding into the 2D context view
+
+`src/components/RelationGraph.tsx` draws the six evidence nodes and their relations in both views, so folding is one continuous motion: the nodes fly from the reasoning layer to a front-facing graph (laid out in `src/engine/relationGraph.ts` in the same left-to-right order as their places on the map), the robot stays on the map and recalls each place, the place's photograph rises to its node, and the relations are drawn one by one before a final verification pass. The graph's content is the same authored example as before; it is not a recorded model run. Devices without the robot draw the sequence once and then stop rendering.

@@ -14,7 +14,8 @@ import type { SceneAssets } from "../engine/sceneAssets";
 import type { PointCloud } from "../engine/pointCloud";
 import FrameworkDock from "./FrameworkDock";
 import { heroFraming } from "../engine/heroFraming";
-import ContextGraph from "./ContextGraph";
+import RelationGraph, { EVIDENCE_FRAMES } from "./RelationGraph";
+import { TIMES } from "../engine/relationGraph";
 import SceneTelemetry from "./SceneTelemetry";
 import { robotSpot, robotTier, robotWave } from "../engine/robotDog";
 import type { RobotTier } from "../engine/robotDog";
@@ -31,8 +32,6 @@ class RobotBoundary extends Component<{children:ReactNode; onError:()=>void},{fa
 }
 
 const PALETTE = { environment: "#abc6d8", scan: "#7ddbd5", reasoning: "#dfc596" };
-// Spread the six fixed anchors across the map, including on narrow screens.
-const EVIDENCE_FRAMES = [0, 1566, 4700, 7833, 9400, 12534];
 type Layers = [boolean, boolean, boolean];
 const ALL_LAYERS: Layers = [true,true,true];
 const NODE_STEM: Vec3[] = [[0,-.03,0],[0,-.48,0]];
@@ -250,6 +249,26 @@ function LayerGuides({ scene, spread, enabled }: {scene:LayerScene; spread:RefOb
   return <group ref={group} visible={enabled}>{corners.map((points,index)=><Line key={index} points={points} color="#95b6a6" dashed dashSize={.05} gapSize={.12} lineWidth={.7} transparent opacity={.22} />)}</group>;
 }
 
+/** Fades everything inside with the layer spread instead of switching it off. */
+function SpreadFade({spread,children}:{spread:RefObject<number>;children:ReactNode}) {
+  const group=useRef<THREE.Group>(null);
+  const last=useRef(-1);
+  useFrame(()=>{
+    const value=Math.min(1,Math.max(0,(spread.current-.06)/.6));
+    if(!group.current||Math.abs(value-last.current)<.002)return;
+    last.current=value;
+    group.current.visible=value>.004;
+    group.current.traverse(object=>{
+      const material=(object as THREE.Mesh).material as THREE.Material|undefined;
+      if(!material)return;
+      material.userData.base??=material.opacity;
+      material.transparent=true;
+      material.opacity=(material.userData.base as number)*value;
+    });
+  });
+  return <group ref={group}>{children}</group>;
+}
+
 /** Ambient effects get 30 fps; controls and layer transitions request extra frames.
  *  With the robot on a capable desktop the cadence doubles, so its gait stays smooth. */
 function AmbientFrames({ enabled, smooth }: {enabled:boolean; smooth:boolean}) {
@@ -305,7 +324,7 @@ function CameraRig({ resetKey, reduced, overview, onDrag }: {resetKey:number; re
   return <OrbitControls ref={controls} target={[0,2.5,0]} enableZoom={false} enablePan={false} enableDamping={!reduced} dampingFactor={.07} rotateSpeed={.65} minPolarAngle={.3} maxPolarAngle={1.3} onStart={()=>onDrag(true)} onEnd={()=>onDrag(false)} />;
 }
 
-const SceneContent = memo(function SceneContent({ scenario, state, expanded, layers, overlays, reduced, assets, overview, dockRef, visible, robot, onRobotSlow, onRobotError }: {robot:RobotTier; onRobotSlow:()=>void; onRobotError:()=>void; assets:SceneAssets; overview:boolean;scenario:Scenario; state:ReasoningState; expanded:boolean; layers:Layers; overlays:Map<string,HTMLButtonElement>; reduced:boolean; dockRef:RefObject<HTMLDivElement|null>; visible:boolean}) {
+const SceneContent = memo(function SceneContent({ scenario, state, expanded, layers, overlays, reduced, assets, overview, dockRef, visible, robot, onRobotSlow, onRobotError, focus, photosReady }: {focus:string|null; photosReady:boolean; robot:RobotTier; onRobotSlow:()=>void; onRobotError:()=>void; assets:SceneAssets; overview:boolean;scenario:Scenario; state:ReasoningState; expanded:boolean; layers:Layers; overlays:Map<string,HTMLButtonElement>; reduced:boolean; dockRef:RefObject<HTMLDivElement|null>; visible:boolean}) {
   const scene = assets.scene;
   const layout=useMemo(()=>{
     if(!overview)return reasoningLayout;
@@ -321,7 +340,7 @@ const SceneContent = memo(function SceneContent({ scenario, state, expanded, lay
   // Drive the physical planes and the framework cards from the same frame.
   useFrame((_,dt)=>{
     const target=expanded?1:0;
-    const next=reduced?target:THREE.MathUtils.damp(spread.current,target,3.6,Math.min(dt,.05));
+    const next=reduced?target:THREE.MathUtils.damp(spread.current,target,overview?2.9:3.6,Math.min(dt,.05));
     spread.current=Math.abs(next-target)<.0005?target:next;
     if(visible&&spread.current!==target)invalidate();
     const value=spread.current.toFixed(4);
@@ -331,10 +350,11 @@ const SceneContent = memo(function SceneContent({ scenario, state, expanded, lay
     }
   },-2);
   return <group>
-    {(layers[1]||layers[2])&&<LayerGuides scene={scene} spread={spread} enabled={!overview||expanded}/>}
+    {(layers[1]||layers[2])&&(overview?<SpreadFade spread={spread}><LayerGuides scene={scene} spread={spread} enabled/></SpreadFade>:<LayerGuides scene={scene} spread={spread} enabled/>)}
     {layers[0] && <EnvironmentLayer scene={scene} assets={assets}/>}
     <Elevation spread={spread} from={.06} to={2.55}>{layers[1]&&<ScanLayer scene={scene} cloud={assets.scan} reduced={reduced}/>}</Elevation>
-    <Elevation spread={spread} from={1.85} to={5.25}>{layers[2]&&<ReasoningLayer layout={layout} scenario={scenario} state={state} scene={scene} overlays={overlays} reduced={reduced} enabled={!overview||expanded}/>}</Elevation>
+    <Elevation spread={spread} from={1.85} to={5.25}>{layers[2]&&(overview?<SpreadFade spread={spread}><Plate width={scene.width} depth={scene.depth} color={PALETTE.reasoning} grid/></SpreadFade>:<ReasoningLayer layout={layout} scenario={scenario} state={state} scene={scene} overlays={overlays} reduced={reduced} enabled/>)}</Elevation>
+    {overview&&layers[2]&&<RelationGraph scenario={scenario} state={state} layout={layout} spread={spread} expanded={expanded} reduced={reduced} overlays={overlays} focus={focus} photosReady={photosReady}/>}
     {overview&&robot!=="off"&&<RobotBoundary onError={onRobotError}><Suspense fallback={null}><RobotDog scene={scene} spread={spread} tier={robot} onTooSlow={onRobotSlow} onError={onRobotError}/></Suspense></RobotBoundary>}
   </group>;
 });
@@ -362,6 +382,16 @@ export default function FloatingSandbox({scenario,state,visible=true,resetKey=0,
   const [profile]=useState(deviceProfile);
   const scene=assets?.scene??null;
   const [robot,setRobot]=useState<RobotTier>("off");
+  const [focus,setFocus]=useState<string|null>(null);
+  // Without the robot the folded view goes idle again once the relations are rebuilt.
+  const [rebuilding,setRebuilding]=useState(false);
+  useEffect(()=>{
+    setFocus(null);
+    if(expanded||reduced)return;
+    setRebuilding(true);
+    const timer=window.setTimeout(()=>setRebuilding(false),TIMES.end*1000+400);
+    return()=>window.clearTimeout(timer);
+  },[expanded,reduced]);
   const [robotGate,setRobotGate]=useState<"idle"|"done">("idle");
   const wantsRobot=useMemo(()=>overview?robotTier(profile,reduced):"off",[overview,profile,reduced]);
   useEffect(()=>{if(reduced)setRobot("off");},[reduced]);
@@ -437,10 +467,10 @@ export default function FloatingSandbox({scenario,state,visible=true,resetKey=0,
       onCreated={({gl})=>{gl.setClearColor("#0c181a",0);gl.domElement.addEventListener("webglcontextlost",e=>{e.preventDefault();setLost(true);},{once:true});}}
     >
       <ambientLight intensity={1.5}/><directionalLight position={[3,10,7]} intensity={2}/>
-      <AmbientFrames enabled={visible&&pageVisible&&!reduced&&(!overview||expanded)} smooth={robot==="high"}/>
+      <AmbientFrames enabled={visible&&pageVisible&&!reduced&&(!overview||expanded||rebuilding||robot!=="off")} smooth={robot==="high"}/>
       {wantsRobot!=="off"&&robotGate==="idle"&&detailReady&&visible&&pageVisible&&expanded&&<RobotGate onReady={onGate}/>}
       {import.meta.env.DEV&&<SceneTelemetry/>}
-      {assets && <><SceneContent scenario={scenario} state={state} expanded={expanded} layers={layers} overlays={overlays} reduced={reduced} assets={assets} overview={overview} dockRef={dockRef} visible={visible&&pageVisible} robot={robot} onRobotSlow={onRobotSlow} onRobotError={onRobotError}/><FirstFrame onReady={onReady}/></>}
+      {assets && <><SceneContent scenario={scenario} state={state} expanded={expanded} layers={layers} overlays={overlays} reduced={reduced} assets={assets} overview={overview} dockRef={dockRef} visible={visible&&pageVisible} robot={robot} onRobotSlow={onRobotSlow} onRobotError={onRobotError} focus={focus} photosReady={detailReady&&!profile.saveData}/><FirstFrame onReady={onReady}/></>}
       <CameraRig resetKey={resetKey+cameraReset} reduced={reduced} overview={overview} onDrag={handleDrag}/>
     </Canvas>
     </div>
@@ -452,15 +482,14 @@ export default function FloatingSandbox({scenario,state,visible=true,resetKey=0,
         </div>
         {!reduced&&<button type="button" className="sandbox-autoplay" aria-label={autoplay?"Pause view animation":"Play view animation"} aria-pressed={autoplay} title={autoplay?"Pause view animation":"Play view animation"} onClick={()=>setAutoplay(value=>!value)}>{autoplay?<Pause size={13}/>:<Play size={13}/>}</button>}
       </div>
-      <ContextGraph scenario={scenario} state={state} active={!expanded} animate={visible&&pageVisible&&!reduced} onInteract={()=>setAutoplay(false)}/>
     </>}
     <FrameworkDock dockRef={dockRef} expanded={expanded} animate={visible&&pageVisible&&!reduced} onHover={setFrameworkHovered} onFocus={setFrameworkFocused}
       onToggle={()=>chooseView(!expanded)}/>
-    <div className="reasoning-labels" aria-label="Spatial reasoning nodes" aria-hidden={overview&&!expanded}>
+    <div className="reasoning-labels" aria-label="Spatial reasoning nodes" data-planar={overview&&!expanded}>
       {layers[2] && state.visibleGraphNodes.map((node)=>{
         const observation=scenario.observations.find(o=>o.id===node.observationId);
         const revisit=state.revisitedNodeIds.includes(node.id);
-        return <button key={node.id} ref={el=>{if(el)overlays.set(node.id,el);else overlays.delete(node.id);}} style={{visibility:"hidden"}} className={`reasoning-marker ${revisit?"revisited":""} ${state.activeNodeIds.includes(node.id)?"active":""}`} aria-label={overview?`Evidence E${scenario.nodes.indexOf(node)+1}`:`Reasoning node: ${node.label}`} title={overview?`Recorded frame ${EVIDENCE_FRAMES[scenario.nodes.indexOf(node)]}`:node.label} onClick={()=>{if(!overview&&observation)onSelect?.(observation);}} disabled={overview||!observation}>
+        return <button key={node.id} ref={el=>{if(el)overlays.set(node.id,el);else overlays.delete(node.id);}} style={{visibility:"hidden"}} className={`reasoning-marker ${revisit?"revisited":""} ${state.activeNodeIds.includes(node.id)?"active":""}`} aria-label={overview?`Evidence E${scenario.nodes.indexOf(node)+1}`:`Reasoning node: ${node.label}`} title={overview?`Recorded frame ${EVIDENCE_FRAMES[scenario.nodes.indexOf(node)]}`:node.label} onPointerEnter={event=>{if(overview&&!expanded&&event.pointerType==="mouse"){setFocus(node.id);setAutoplay(false);}}} onPointerLeave={()=>{if(overview)setFocus(null);}} onClick={()=>{if(!overview){if(observation)onSelect?.(observation);}else if(!expanded){setFocus(current=>current===node.id?null:node.id);setAutoplay(false);}}} disabled={overview?expanded:!observation}>
           {overview?`E${scenario.nodes.indexOf(node)+1}`:node.id==="root"?"Q":node.id==="answer"?"A":String(scenario.nodes.indexOf(node)).padStart(2,"0")}<span>{revisit?"↺":node.id==="answer"?"✓":""}</span>
         </button>;
       })}

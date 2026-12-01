@@ -7,6 +7,7 @@ import { cached, gunzipped, mapImage } from "../engine/sceneAssets";
 import frames from "../data/robotFrames.json";
 import { buildPath, decodeRobot, FrameGovernor, poseRobot, ROBOT_BONES, robotSpot, robotWave, strideRate } from "../engine/robotDog";
 import type { RobotMesh, RobotTier } from "../engine/robotDog";
+import { robotPlace } from "../engine/relationGraph";
 
 const SPEED = .95;                 // scene units per second (about 50 s per lap)
 const GROUND = .05;
@@ -30,6 +31,8 @@ const bodyVertex = `
     gl_Position.z -= .05 * gl_Position.w;          // stay readable among the recorded points
   }`;
 const bodyFragment = `
+  float sq(float x){ return x * x; }
+  vec4 lit(vec3 c, float a){ c = clamp(c, 0., 1.); return vec4(c, clamp(max(a, max(c.r, max(c.g, c.b))), 0., 1.)); }
   uniform vec3 uView; uniform float uTime, uAlpha, uScan, uBase, uK;
   varying vec3 vN; varying vec3 vL; varying float vAO; varying float vY; flat varying int vMat;
   void main(){
@@ -44,11 +47,11 @@ const bodyFragment = `
     float nv = max(dot(n, uView), 0.), ao = .25 + .75 * vAO;
     vec3 c = alb * (mix(vec3(.10,.13,.18), vec3(.50,.58,.70), .5 + .5 * n.y) * ao + vec3(1.,.96,.9) * 1.05 * max(dot(n, key), 0.) * ao);
     c += vec3(1.,.97,.92) * spec * pow(max(dot(n, normalize(key + uView)), 0.), gloss) * ao;
-    c += vec3(.25,.62,1.) * (pow(max(dot(n, rim), 0.), 2.) * .28 + pow(1. - nv, 3.) * .55) * ao;
+    c += vec3(.25,.62,1.) * (sq(max(dot(n, rim), 0.)) * .28 + pow(max(1. - nv, 0.), 3.) * .55) * ao;
     if (vMat == 4 && vL.z > .034) c += vec3(.8,.95,1.) * 1.6;
     if (vMat == 3) c += vec3(.1,.6,1.) * pow(.5 + .5 * cos(atan(vL.y, vL.x - .289) - uTime * 11.), 8.) * 1.4;
     float band = fract(uTime * .22) * 1.6 - .3, dx = (vL.x + .3) / .62;
-    if (vMat == 0) c += vec3(.15,.6,1.) * exp(-pow((dx - band) * 11., 2.)) * .22;      // a soft scan line runs over the shell
+    if (vMat == 0) c += vec3(.15,.6,1.) * exp(-sq((dx - band) * 11.)) * .22;      // a soft scan line runs over the shell
     float h = (vY - uBase) / uK, e = uScan - h; if (e < 0.) discard;                   // materialise / dissolve
     float edge = exp(-e * 34.); c = mix(c, vec3(.35,.82,1.), clamp(exp(-e * 11.) * .8, 0., 1.)) + vec3(.5,.9,1.) * edge;
     gl_FragColor = vec4(c, uAlpha);
@@ -57,21 +60,27 @@ const bodyFragment = `
 
 const groundVertex = `uniform vec3 uPos; uniform float uSize; varying vec2 vP;
   void main(){ vP = position.xy; gl_Position = projectionMatrix * viewMatrix * vec4(uPos + vec3(position.x, 0., position.y) * uSize, 1.); }`;
-const groundFragment = `uniform float uK, uSize, uWave, uAlpha; uniform vec2 uDir; varying vec2 vP;
+const groundFragment = `
+  float sq(float x){ return x * x; }
+  vec4 lit(vec3 c, float a){ c = clamp(c, 0., 1.); return vec4(c, clamp(max(a, max(c.r, max(c.g, c.b))), 0., 1.)); }
+  uniform float uK, uSize, uWave, uAlpha; uniform vec2 uDir; varying vec2 vP;
   void main(){
     vec2 p = vP * uSize; float d = length(p); if (d > uSize) discard;
     vec2 q = vec2(dot(p, uDir), dot(p, vec2(-uDir.y, uDir.x))) / uK;
     float shade = exp(-(q.x * q.x / .085 + q.y * q.y / .03)) * .72;
-    float w = uWave * uSize, f = 1. - uWave, r = exp(-pow((d - w) * 13., 2.)) * f, tail = smoothstep(w - .75, w, d) * step(d, w) * f * .35;
+    float w = uWave * uSize, f = 1. - uWave, r = exp(-sq((d - w) * 13.)) * f, tail = smoothstep(w - .75, w, d) * step(d, w) * f * .35;
     float glow = exp(-d * d / (uK * uK * .20)) * .30;
     float a = (r * .85 + tail + glow) * uAlpha, s = shade * uAlpha;
     vec3 c = vec3(.16,.62,1.) * a;
-    gl_FragColor = vec4(c, max(s, a * .2));
+    gl_FragColor = lit(c, max(s, a * .2));
   }`;
 
 const trailVertex = `attribute vec3 aT; uniform float uLift; varying float vS; varying float vW; varying float vUp;
   void main(){ vS = aT.x; vW = aT.y; vUp = aT.z; gl_Position = projectionMatrix * viewMatrix * vec4(position + vec3(0., aT.z * uLift, 0.), 1.); gl_Position.z -= .035 * gl_Position.w; }`;
-const trailFragment = `uniform float uHead, uTime, uAlpha, uLength; varying float vS; varying float vW; varying float vUp;
+const trailFragment = `
+  float sq(float x){ return x * x; }
+  vec4 lit(vec3 c, float a){ c = clamp(c, 0., 1.); return vec4(c, clamp(max(a, max(c.r, max(c.g, c.b))), 0., 1.)); }
+  uniform float uHead, uTime, uAlpha, uLength, uUpper; varying float vS; varying float vW; varying float vUp;
   void main(){
     float back = uHead - vS; if (back < 0.) discard;
     float w = abs(vW), core = smoothstep(.34, .16, w), halo = exp(-w * w * 5.) * smoothstep(1., .6, w);
@@ -79,28 +88,34 @@ const trailFragment = `uniform float uHead, uTime, uAlpha, uLength; varying floa
     float hot = exp(-back * 1.1), far = mix(exp(-back * .12), 1., .28);
     vec3 col = mix(vec3(.28,.78,1.), vec3(.50,1.,.92), vUp);
     vec3 c = col * (core * (.75 + flow) + halo * (.22 + .5 * flow + .5 * hot)) + vec3(1.) * core * (.5 * hot + .3 * flow);
-    float a = uAlpha * far * smoothstep(0., .25, back) * mix(1., .8, vUp);
-    gl_FragColor = vec4(c * a, a * core * .4);
+    float a = uAlpha * far * smoothstep(0., .25, back) * mix(1., .8 * uUpper, vUp);
+    gl_FragColor = lit(c * a, a * core * .4);
   }`;
 
 const beamVertex = `uniform vec3 uPos; uniform float uTop, uWidth; varying vec2 vP;
   void main(){ vP = position.xy; vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
     gl_Position = projectionMatrix * viewMatrix * vec4(uPos + right * position.x * uWidth + vec3(0., position.y * uTop, 0.), 1.); gl_Position.z -= .05 * gl_Position.w; }`;
-const beamFragment = `uniform float uTime, uAlpha, uTop; varying vec2 vP;
+const beamFragment = `
+  float sq(float x){ return x * x; }
+  vec4 lit(vec3 c, float a){ c = clamp(c, 0., 1.); return vec4(c, clamp(max(a, max(c.r, max(c.g, c.b))), 0., 1.)); }
+  uniform float uTime, uAlpha, uTop; varying vec2 vP;
   void main(){ float x = abs(vP.x), core = exp(-x * x * 160.), halo = exp(-x * x * 9.) * (1. - x);
-    float up = fract(vP.y * uTop * 1.4 - uTime * 1.1), pulse = exp(-pow((up - .5) * 6., 2.));
+    float up = fract(vP.y * uTop * 1.4 - uTime * 1.1), pulse = exp(-sq((up - .5) * 6.));
     float ends = smoothstep(0., .10, vP.y) * smoothstep(1., .9, vP.y);
     vec3 c = vec3(.35,.82,1.) * (core * (.35 + .9 * pulse) + halo * (.06 + .16 * pulse)) + vec3(.8) * core * pulse * .5;
-    float a = uAlpha * ends; gl_FragColor = vec4(c * a, core * a * .15); }`;
+    float a = uAlpha * ends; gl_FragColor = lit(c * a, core * a * .15); }`;
 
 const nodeVertex = `attribute float aS; uniform float uHead, uLift, uPx, uTime; varying float vOn; varying float vHot;
   void main(){ float back = uHead - aS; vOn = smoothstep(0., .15, back); vHot = vOn * exp(-max(back, 0.) * 1.3);
     gl_Position = projectionMatrix * viewMatrix * vec4(position.x, position.y + uLift, position.z, 1.); gl_Position.z -= .04 * gl_Position.w;
     gl_PointSize = uPx * (.20 + .34 * vHot) * vOn + .001; }`;
-const nodeFragment = `uniform float uAlpha; varying float vOn; varying float vHot;
+const nodeFragment = `
+  float sq(float x){ return x * x; }
+  vec4 lit(vec3 c, float a){ c = clamp(c, 0., 1.); return vec4(c, clamp(max(a, max(c.r, max(c.g, c.b))), 0., 1.)); }
+  uniform float uAlpha; varying float vOn; varying float vHot;
   void main(){ float r = length(gl_PointCoord - .5) * 2.; if (r > 1. || vOn < .01) discard;
-    float dotc = smoothstep(.36, .22, r), ring = exp(-pow((r - .72) * 9., 2.)), a = uAlpha * vOn;
-    vec3 c = mix(vec3(.49,.96,.92), vec3(1.), vHot) * (dotc + ring * (.35 + .65 * vHot)); gl_FragColor = vec4(c * a, dotc * a * .6); }`;
+    float dotc = smoothstep(.36, .22, r), ring = exp(-sq((r - .72) * 9.)), a = uAlpha * vOn;
+    vec3 c = mix(vec3(.49,.96,.92), vec3(1.), vHot) * (dotc + ring * (.35 + .65 * vHot)); gl_FragColor = lit(c * a, dotc * a * .6); }`;
 
 // a photograph leaves the robot's camera, rises along the beam and settles in the memory layer
 const cardVertex = `attribute vec4 aCard; uniform vec3 uFrom; uniform float uLift, uScale; varying vec2 vUv; varying float vA; varying float vFlash;
@@ -111,7 +126,10 @@ const cardVertex = `attribute vec4 aCard; uniform vec3 uFrom; uniform float uLif
     p += (right * q.x * 1.2 + up * q.y) * .46 * uScale * mix(.06, 1., c.x);
     vUv = (uCell[i] + vec2(q.x * .5 + .5, .5 - q.y * .5)) / 4.; vUv.y = 1. - vUv.y; vA = c.y; vFlash = c.z;
     gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.); gl_Position.z -= .08 * gl_Position.w; }`;
-const cardFragment = `uniform sampler2D uMap; varying vec2 vUv; varying float vA; varying float vFlash;
+const cardFragment = `
+  float sq(float x){ return x * x; }
+  vec4 lit(vec3 c, float a){ c = clamp(c, 0., 1.); return vec4(c, clamp(max(a, max(c.r, max(c.g, c.b))), 0., 1.)); }
+  uniform sampler2D uMap; varying vec2 vUv; varying float vA; varying float vFlash;
   void main(){ if (vA < .004) discard; vec2 g = fract(vUv * 4.); vec2 e = min(g, 1. - g); float b = min(e.x * 1.2, e.y);
     vec3 c = texture2D(uMap, vUv).rgb; c = mix(vec3(.55,.9,1.), c, smoothstep(.012, .03, b)); c += vec3(.35,.6,.8) * vFlash;
     gl_FragColor = vec4(c, vA); 
@@ -162,7 +180,7 @@ function Robot({ scene, mesh, photos, spread, tier, onTooSlow, onError }: { scen
     const U = {
       body: { uBones: { value: bones }, uView: { value: new THREE.Vector3() }, uTime: { value: 0 }, uAlpha: { value: 1 }, uScan: { value: 0 }, uBase: { value: GROUND }, uK: { value: 1.6 } },
       ground: { uPos: { value: new THREE.Vector3() }, uSize: { value: 2 }, uK: { value: 1.6 }, uWave: { value: 0 }, uAlpha: { value: 0 }, uDir: { value: new THREE.Vector2(1, 0) } },
-      trail: { uHead: { value: 0 }, uTime: { value: 0 }, uAlpha: { value: 0 }, uLift: { value: 0 }, uLength: { value: path.length } },
+      trail: { uHead: { value: 0 }, uTime: { value: 0 }, uAlpha: { value: 0 }, uLift: { value: 0 }, uLength: { value: path.length }, uUpper: { value: 1 } },
       beam: { uPos: { value: new THREE.Vector3() }, uTop: { value: 1 }, uWidth: { value: .11 }, uTime: { value: 0 }, uAlpha: { value: 0 } },
       nodes: { uHead: { value: 0 }, uLift: { value: 0 }, uPx: { value: 40 }, uTime: { value: 0 }, uAlpha: { value: 0 } },
       card: { uMap: { value: map }, uFrom: { value: new THREE.Vector3() }, uLift: { value: 0 }, uScale: { value: 1 }, uCard: { value: [0, 1, 2].map(() => new THREE.Vector4()) }, uPlace: { value: [0, 1, 2].map(() => new THREE.Vector2()) }, uCell: { value: [0, 1, 2].map(() => new THREE.Vector2()) } },
@@ -177,14 +195,14 @@ function Robot({ scene, mesh, photos, spread, tier, onTooSlow, onError }: { scen
     };
     return { G: { body, trail, quad, beam, nodes, card }, U, M, shots: [...shots].sort((a, b) => a.s - b.s), map };
   }, [mesh, photos, path, scene.route.length, bones]);
-  useEffect(() => () => { Object.values(gpu.G).forEach(g => g.dispose()); Object.values(gpu.M).forEach(m => m.dispose()); gpu.map.dispose(); robotWave.value[3] = robotSpot.value[3] = 0; }, [gpu]);
+  useEffect(() => () => { Object.values(gpu.G).forEach(g => g.dispose()); Object.values(gpu.M).forEach(m => m.dispose()); gpu.map.dispose(); robotWave.value[3] = robotSpot.value[3] = robotPlace.presence = 0; }, [gpu]);
   const invalidate = useThree(s => s.invalidate);
-  const sim = useRef({ time: 0, s: .8, gait: 0, age: 0, fade: 0 });
+  const sim = useRef({ time: 0, s: .8, gait: 0, age: 0, burst: -1 });
   const point = useMemo(() => ({ x: 0, z: 0, hx: 1, hz: 0 }), []);
   const governor = useMemo(() => new FrameGovernor(tier === "high" ? 30 : 60), [tier]);
   const last = useRef(0);
   useFrame(({ camera, gl }, delta) => {
-    const S = sim.current, v = spread.current, shown = Math.max(0, Math.min(1, (v - .25) / .5)), dt = Math.min(delta, .05);
+    const S = sim.current, v = spread.current, shown = 1, up = Math.max(0, Math.min(1, (v - .12) / .5)), dt = Math.min(delta, .05);
     if (root.current) root.current.visible = shown > .002;
     if (shown <= .002) { robotWave.value[3] = robotSpot.value[3] = 0; last.current = 0; return; }
     const now = performance.now();
@@ -201,12 +219,18 @@ function Robot({ scene, mesh, photos, spread, tier, onTooSlow, onError }: { scen
     camera.getWorldDirection(U.body.uView.value).negate();
     const wave = (S.time / 2.1) % 1;
     U.ground.uPos.value.set(point.x, GROUND - .01, point.z); U.ground.uSize.value = 1.05 * k; U.ground.uK.value = k; U.ground.uWave.value = wave; U.ground.uAlpha.value = live; U.ground.uDir.value.set(point.hx, point.hz);
-    robotWave.value[0] = point.x; robotWave.value[1] = point.z; robotWave.value[2] = wave * 1.05 * k; robotWave.value[3] = tier === "high" ? (1 - wave) * live : 0;
+    robotPlace.x = point.x; robotPlace.z = point.z; robotPlace.height = GROUND + .42 * k; robotPlace.presence = live;
+    // when the layers close, one wide wave runs from the robot over the whole map
+    if (v > .9) S.burst = -1; else if (S.burst < 0 && v < .42) S.burst = 0; else if (S.burst >= 0) S.burst += dt;
+    const b = S.burst >= 0 && S.burst < 1.9 ? S.burst / 1.9 : -1;
+    robotWave.value[0] = point.x; robotWave.value[1] = point.z;
+    robotWave.value[2] = b >= 0 ? 15 * (1 - Math.pow(1 - b, 1.6)) : wave * 1.05 * k;
+    robotWave.value[3] = b >= 0 ? 1.5 * Math.pow(1 - b, .8) * live : tier === "high" ? (1 - wave) * live : 0;
     robotSpot.value[0] = point.x; robotSpot.value[1] = point.z; robotSpot.value[2] = .46 * k; robotSpot.value[3] = live;
-    U.trail.uHead.value = S.s; U.trail.uTime.value = S.time; U.trail.uAlpha.value = live; U.trail.uLift.value = lift;
+    U.trail.uHead.value = S.s; U.trail.uTime.value = S.time; U.trail.uAlpha.value = live; U.trail.uLift.value = lift; U.trail.uUpper.value = up;
     const top = GROUND + .40 * k;
-    U.beam.uPos.value.set(point.x, top, point.z); U.beam.uTop.value = Math.max(.01, lift - top); U.beam.uTime.value = S.time; U.beam.uAlpha.value = live;
-    U.nodes.uHead.value = S.s; U.nodes.uLift.value = lift; U.nodes.uPx.value = zoom * gl.getPixelRatio() * Math.max(1, k / 2.7); U.nodes.uAlpha.value = live;
+    U.beam.uPos.value.set(point.x, top, point.z); U.beam.uTop.value = Math.max(.01, lift - top); U.beam.uTime.value = S.time; U.beam.uAlpha.value = live * up;
+    U.nodes.uHead.value = S.s; U.nodes.uLift.value = lift; U.nodes.uPx.value = zoom * gl.getPixelRatio() * Math.max(1, k / 2.7); U.nodes.uAlpha.value = live * (.35 + .65 * up);
     U.card.uFrom.value.set(point.x + point.hx * .3 * k, GROUND + .36 * k, point.z + point.hz * .3 * k); U.card.uLift.value = lift; U.card.uScale.value = Math.min(2, k / 2.7) * 1.3;
     for (let i = 0; i < 3; i++) U.card.uCard.value[i].set(0, 0, 0, 0);
     let slot = 0;
@@ -214,7 +238,7 @@ function Robot({ scene, mesh, photos, spread, tier, onTooSlow, onError }: { scen
       const q = gpu.shots[i], age = (S.s - q.s) / SPEED;
       if (age < 0 || age > 4.6) continue;
       const p = Math.min(1, age / 1.25), e = 1 - Math.pow(1 - p, 4);
-      U.card.uCard.value[slot].set(e, Math.min(1, age / .18) * (1 - Math.max(0, Math.min(1, (age - 3.6) / 1))) * live, Math.max(0, 1 - age / .5), 1);
+      U.card.uCard.value[slot].set(e, Math.min(1, age / .18) * (1 - Math.max(0, Math.min(1, (age - 3.6) / 1))) * live * up, Math.max(0, 1 - age / .5), 1);
       U.card.uPlace.value[slot].set(q.x, q.z); U.card.uCell.value[slot].set(q.cell % 4, Math.floor(q.cell / 4)); slot++;
     }
   });
