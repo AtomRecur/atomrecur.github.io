@@ -5,7 +5,7 @@ import { useReducedMotion, useVisibility } from "../hooks";
 const base = import.meta.env.BASE_URL;
 
 /**
- * The 29-second film: how a recorded journey becomes memory, and how an
+ * The 33-second film: how a recorded journey becomes memory, and how an
  * evidence graph is rebuilt in context. The file is only requested once the
  * section nears the viewport; it plays while visible and rests otherwise.
  */
