@@ -6,14 +6,19 @@ import ResearchLinks from "./components/ResearchLinks";
 import CitationSection from "./components/CitationSection";
 import TeaserFilm from "./components/TeaserFilm";
 import ParticleField from "./components/ParticleField";
+import { heroSettled } from "./engine/heroSettled";
+import { downloads, RANK } from "./engine/downloadQueue";
 import { useRevealOnScroll, useVisibility } from "./hooks";
-const ResearchCases = lazy(() => import("./components/ResearchShowcase"));
+const loadCases = () => import("./components/ResearchShowcase");
+const ResearchCases = lazy(loadCases);
 
 function DeferredCases() {
   const { ref, everVisible } = useVisibility<HTMLDivElement>("-64px 0px");
   useEffect(() => {
     if (window.location.hash === "#cases") ref.current?.scrollIntoView({ behavior: "instant" });
   }, [ref]);
+  // Its code (not its images) is fetched once the hero has everything, so scrolling down finds it ready.
+  useEffect(() => { void heroSettled.then(() => downloads.add(loadCases, RANK.idle)).catch(() => {}); }, []);
   return <div id="cases" ref={ref}>
     <Suspense fallback={<div className="cases-placeholder" aria-label="Loading recorded searches"/>}>
       {everVisible ? <ResearchCases/> : <div className="cases-placeholder"/>}

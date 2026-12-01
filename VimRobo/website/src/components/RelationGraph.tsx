@@ -5,7 +5,7 @@ import type { RefObject } from "react";
 import type { Scenario, Vec3 } from "../data/scenarios";
 import type { ReasoningState } from "../engine/reasoning";
 import robotFrames from "../data/robotFrames.json";
-import { mapImage } from "../engine/sceneAssets";
+import { robotPhotos } from "../engine/robotAssets";
 import { clamp01, easeOut, edgeTime, foldAt, graphFrame, nodeTime, robotPlace, smooth, TIMES } from "../engine/relationGraph";
 
 const SEGMENTS = 40, NODES = 6;
@@ -68,7 +68,7 @@ export default function RelationGraph({ scenario, state, layout, spread, expande
   useEffect(() => {
     if (!photosReady) return;
     let active = true;
-    mapImage("robot/frames.webp", "low").then(image => { if (active) setPhotos(image); }).catch(() => {});
+    robotPhotos().then(image => { if (active) setPhotos(image); }).catch(() => {});
     return () => { active = false; };
   }, [photosReady]);
   const nodes = scenario.nodes, index = useMemo(() => new Map(nodes.map((n, i) => [n.id, i])), [nodes]);

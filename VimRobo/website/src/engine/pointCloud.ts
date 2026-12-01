@@ -2,6 +2,25 @@ export interface PointCloud {
   positions: Float32Array;
   colors?: Uint8Array;
   pointCount: number;
+  /** Present when a worker has already measured the cloud. */
+  sphere?: { center: [number, number, number]; radius: number };
+}
+
+/** The same sphere three.js computes for a geometry: centre of the box, largest distance from it. */
+export function boundingSphere(p: Float32Array): NonNullable<PointCloud["sphere"]> {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3) for (let a = 0; a < 3; a++) {
+    const v = p[i + a];
+    if (v < min[a]) min[a] = v;
+    if (v > max[a]) max[a] = v;
+  }
+  const cx = (min[0] + max[0]) * .5, cy = (min[1] + max[1]) * .5, cz = (min[2] + max[2]) * .5;
+  let far = 0;
+  for (let i = 0; i < p.length; i += 3) {
+    const dx = cx - p[i], dy = cy - p[i + 1], dz = cz - p[i + 2];
+    far = Math.max(far, dx * dx + dy * dy + dz * dz);
+  }
+  return { center: [cx, cy, cz], radius: Math.sqrt(far) };
 }
 
 /** Decode measured points; RGB is lossless and XYZ uses bounded quantization. */

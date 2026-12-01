@@ -26,10 +26,10 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
-import io
 import json
 import shutil
 import struct
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -93,12 +93,34 @@ def read_cloud(source: Path, position_name: str, color_name: str | None):
     return positions, colors, minimum, maximum, step, quantized, order
 
 
-def gzip_bytes(data: bytes) -> bytes:
-    # No filename or timestamp, and GzipFile writes a platform-independent OS byte.
-    output = io.BytesIO()
-    with gzip.GzipFile(filename='', mode='wb', fileobj=output, compresslevel=9, mtime=0) as stream:
-        stream.write(data)
-    return output.getvalue()
+def best_deflate(part: bytes) -> bytes:
+    """The smallest byte-aligned run of deflate blocks for one plane.
+
+    Each plane has its own statistics, and the noise-like ones gain nothing from string matching:
+    try every strategy with every block size (zlib's memLevel) and keep the smallest.
+    """
+    best = None
+    for strategy in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED, zlib.Z_HUFFMAN_ONLY, zlib.Z_RLE):
+        for memory in range(1, 10):
+            stream = zlib.compressobj(9, zlib.DEFLATED, -15, memory, strategy)
+            candidate = stream.compress(part) + stream.flush(zlib.Z_FULL_FLUSH)
+            if best is None or len(candidate) < len(best):
+                best = candidate
+    return best
+
+
+def gzip_bytes(data: bytes, parts: list[int] | None = None) -> bytes:
+    """A standard gzip member (no filename or timestamp) whose planes are compressed separately."""
+    cuts = [0, *np.cumsum(parts).tolist()] if parts else [0, len(data)]
+    if cuts[-1] != len(data):
+        raise ValueError('Plane sizes do not add up to the data')
+    body = b''.join(best_deflate(data[a:b]) for a, b in zip(cuts[:-1], cuts[1:]))
+    header = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff'
+    end = b'\x03\x00'                       # an empty final block
+    packed = header + body + end + struct.pack('<II', zlib.crc32(data), len(data) & 0xFFFFFFFF)
+    if gzip.decompress(packed) != data:
+        raise ValueError('gzip stream does not decode to its input')
+    return packed
 
 
 def decode_cloud(path: Path):
@@ -147,7 +169,8 @@ def write_level(output: Path, name: str, cloud, count: int, point_size: float,
         decorrelated[:, 2] -= decorrelated[:, 1]
         raw += decorrelated.T.tobytes()
     path = output / f'{name}.vpc.gz'
-    path.write_bytes(gzip_bytes(raw))
+    planes = [HEADER.size, *[count] * 6, *([count] * 3 if colors is not None else [])]
+    path.write_bytes(gzip_bytes(raw, planes))
 
     decoded_positions, decoded_colors, raw_bytes = decode_cloud(path)
     error = np.abs(decoded_positions.astype(np.float64) - positions[selected])

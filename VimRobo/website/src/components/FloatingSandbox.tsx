@@ -1,5 +1,5 @@
-import { Component, lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Canvas, extend, useFrame, useThree } from "@react-three/fiber";
 import { Line, OrbitControls } from "@react-three/drei";
 import { Box, Network, Pause, Play, RotateCcw } from "lucide-react";
 import * as THREE from "three";
@@ -11,17 +11,26 @@ import type { LayerScene } from "../data/layerScene";
 import { useReducedMotion } from "../hooks";
 import { createSceneShell, deviceProfile, loadPreviewParts, loadEnvironmentDetail, loadScanDetail, loadMapDetail, mergeSceneAssets, scheduleSceneDetail } from "../engine/sceneAssets";
 import type { SceneAssets } from "../engine/sceneAssets";
+import { setPointCloudDecoder } from "../engine/sceneAssets";
+import { decodeOffThread } from "../engine/decodeWorker";
 import type { PointCloud } from "../engine/pointCloud";
 import FrameworkDock from "./FrameworkDock";
 import { heroFraming } from "../engine/heroFraming";
 import RelationGraph, { EVIDENCE_FRAMES } from "./RelationGraph";
 import { TIMES } from "../engine/relationGraph";
 import SceneTelemetry from "./SceneTelemetry";
-import { robotSpot, robotTier, robotWave } from "../engine/robotDog";
+import { robotSpot, robotWave } from "../engine/robotDog";
+import { robotTier } from "../engine/robotTier";
+import { loadRobot } from "../engine/robotAssets";
+import type { RobotBundle } from "../engine/robotAssets";
+import { markHeroSettled } from "../engine/heroSettled";
 import type { RobotTier } from "../engine/robotDog";
-import "./SandboxPresentation.css";
 
-const RobotDog = lazy(() => import("./RobotDog"));
+setPointCloudDecoder(decodeOffThread);
+
+// Only the three.js classes this scene uses, so the rest of the library can be left out of the
+// bundle (the "three-catalogue" plugin in vite.config.ts removes the catch-all registration).
+extend({Group:THREE.Group,Mesh:THREE.Mesh,Points:THREE.Points,PlaneGeometry:THREE.PlaneGeometry,BoxGeometry:THREE.BoxGeometry,RingGeometry:THREE.RingGeometry,SphereGeometry:THREE.SphereGeometry,CylinderGeometry:THREE.CylinderGeometry,MeshBasicMaterial:THREE.MeshBasicMaterial,MeshStandardMaterial:THREE.MeshStandardMaterial,AmbientLight:THREE.AmbientLight,DirectionalLight:THREE.DirectionalLight});
 
 /** The robot is decoration: whatever goes wrong with it, the recorded scene stays. */
 class RobotBoundary extends Component<{children:ReactNode; onError:()=>void},{failed:boolean}> {
@@ -71,6 +80,7 @@ const EnvironmentLayer = memo(function EnvironmentLayer({ scene, assets }: { sce
   const map = useMemo(() => {
     if (!assets.map) return null;
     const texture = new THREE.Texture(assets.map);
+    texture.flipY = !(typeof ImageBitmap !== "undefined" && assets.map instanceof ImageBitmap);   // bitmaps come flipped
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
     texture.needsUpdate = true;
@@ -91,12 +101,18 @@ const EnvironmentLayer = memo(function EnvironmentLayer({ scene, assets }: { sce
   </group>;
 });
 
+/** Large clouds come measured from the decoder's worker. */
+function applySphere(geometry: THREE.BufferGeometry, cloud: PointCloud) {
+  if (cloud.sphere) geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(...cloud.sphere.center), cloud.sphere.radius);
+  else geometry.computeBoundingSphere();
+}
+
 const RecordedSurfaces = memo(function RecordedSurfaces({cloud,pointSize}:{cloud:PointCloud;pointSize:number}) {
   const geometry=useMemo(()=>{
     const g=new THREE.BufferGeometry();
     g.setAttribute("position",new THREE.BufferAttribute(cloud.positions,3));
     g.setAttribute("color",new THREE.BufferAttribute(cloud.colors!,3,true));
-    g.computeBoundingSphere();return g;
+    applySphere(g,cloud);return g;
   },[cloud]);
   const material=useMemo(()=>new THREE.ShaderMaterial({
     vertexColors:true,
@@ -112,7 +128,9 @@ const RecordedSurfaces = memo(function RecordedSurfaces({cloud,pointSize}:{cloud
     uniforms:{uSize:{value:.044},uHeight:{value:1000},uRobot:robotWave,uSpot:robotSpot},
     depthWrite:true,transparent:false,toneMapped:false,
   }),[]);
-  useEffect(()=>{material.uniforms.uSize.value=pointSize;},[material,pointSize]);
+  // Before the next frame, and with a frame of its own: views that stand still draw only on request.
+  const invalidate=useThree(state=>state.invalidate);
+  useLayoutEffect(()=>{material.uniforms.uSize.value=pointSize;invalidate();},[material,pointSize,invalidate]);
   useFrame(({size,gl})=>{material.uniforms.uHeight.value=size.height*gl.getPixelRatio();});
   useEffect(()=>()=>geometry.dispose(),[geometry]);
   useEffect(()=>()=>material.dispose(),[material]);
@@ -152,7 +170,7 @@ const ScanLayer = memo(function ScanLayer({ scene, cloud, reduced }: { scene: La
   const geometry = useMemo(() => {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(cloud.positions, 3));
-    if (cloud.pointCount) g.computeBoundingSphere();
+    if (cloud.pointCount) applySphere(g, cloud);
     return g;
   }, [cloud]);
   const material = useMemo(() => new THREE.ShaderMaterial({
@@ -290,14 +308,14 @@ function AmbientFrames({ enabled, smooth }: {enabled:boolean; smooth:boolean}) {
 }
 
 /** Only a scene that already draws comfortably is given the robot. */
-function RobotGate({onReady}:{onReady:(ok:boolean)=>void}) {
+function RobotGate({frames,onReady}:{frames:number;onReady:(ok:boolean)=>void}) {
   const state=useRef({last:0,frames:0,slow:0});
   useFrame(()=>{
     const s=state.current,now=performance.now();
     if(s.frames<0)return;
     if(s.last&&now-s.last<400){s.frames++;if(now-s.last>56)s.slow++;}
     s.last=now;
-    if(s.frames>=36){const ok=s.slow<=9;s.frames=-1;onReady(ok);}
+    if(s.frames>=frames){const ok=s.slow<=frames/4;s.frames=-1;onReady(ok);}
   });
   return null;
 }
@@ -324,7 +342,7 @@ function CameraRig({ resetKey, reduced, overview, onDrag }: {resetKey:number; re
   return <OrbitControls ref={controls} target={[0,2.5,0]} enableZoom={false} enablePan={false} enableDamping={!reduced} dampingFactor={.07} rotateSpeed={.65} minPolarAngle={.3} maxPolarAngle={1.3} onStart={()=>onDrag(true)} onEnd={()=>onDrag(false)} />;
 }
 
-const SceneContent = memo(function SceneContent({ scenario, state, expanded, layers, overlays, reduced, assets, overview, dockRef, visible, robot, onRobotSlow, onRobotError, focus, photosReady }: {focus:string|null; photosReady:boolean; robot:RobotTier; onRobotSlow:()=>void; onRobotError:()=>void; assets:SceneAssets; overview:boolean;scenario:Scenario; state:ReasoningState; expanded:boolean; layers:Layers; overlays:Map<string,HTMLButtonElement>; reduced:boolean; dockRef:RefObject<HTMLDivElement|null>; visible:boolean}) {
+const SceneContent = memo(function SceneContent({ scenario, state, expanded, layers, overlays, reduced, assets, overview, dockRef, visible, robot, robotBundle, robotRetiring, onRobotSlow, onRobotRetired, onRobotError, focus, photosReady, settled }: {settled:boolean; focus:string|null; photosReady:boolean; robot:RobotTier; robotBundle:RobotBundle|null; robotRetiring:boolean; onRobotSlow:()=>void; onRobotRetired:()=>void; onRobotError:()=>void; assets:SceneAssets; overview:boolean;scenario:Scenario; state:ReasoningState; expanded:boolean; layers:Layers; overlays:Map<string,HTMLButtonElement>; reduced:boolean; dockRef:RefObject<HTMLDivElement|null>; visible:boolean}) {
   const scene = assets.scene;
   const layout=useMemo(()=>{
     if(!overview)return reasoningLayout;
@@ -355,13 +373,16 @@ const SceneContent = memo(function SceneContent({ scenario, state, expanded, lay
     <Elevation spread={spread} from={.06} to={2.55}>{layers[1]&&<ScanLayer scene={scene} cloud={assets.scan} reduced={reduced}/>}</Elevation>
     <Elevation spread={spread} from={1.85} to={5.25}>{layers[2]&&(overview?<SpreadFade spread={spread}><Plate width={scene.width} depth={scene.depth} color={PALETTE.reasoning} grid/></SpreadFade>:<ReasoningLayer layout={layout} scenario={scenario} state={state} scene={scene} overlays={overlays} reduced={reduced} enabled/>)}</Elevation>
     {overview&&layers[2]&&<RelationGraph scenario={scenario} state={state} layout={layout} spread={spread} expanded={expanded} reduced={reduced} overlays={overlays} focus={focus} photosReady={photosReady}/>}
-    {overview&&robot!=="off"&&<RobotBoundary onError={onRobotError}><Suspense fallback={null}><RobotDog scene={scene} spread={spread} tier={robot} onTooSlow={onRobotSlow} onError={onRobotError}/></Suspense></RobotBoundary>}
+    {overview&&robot!=="off"&&robotBundle&&<RobotBoundary onError={onRobotError}><robotBundle.Robot scene={scene} mesh={robotBundle.mesh} photos={robotBundle.photos} spread={spread} tier={robot} settled={settled} retiring={robotRetiring} onTooSlow={onRobotSlow} onRetired={onRobotRetired} onError={onRobotError}/></RobotBoundary>}
   </group>;
 });
 
 function FirstFrame({ onReady }: { onReady?: () => void }) {
   const frame = useRef(0);
   const invalidate = useThree(state => state.invalidate);
+  const gl = useThree(state => state.gl), scene = useThree(state => state.scene), camera = useThree(state => state.camera);
+  // Hand every shader to the driver before the first draw waits for one of them: they compile side by side.
+  useLayoutEffect(() => { gl.compile(scene, camera); }, [gl, scene, camera]);
   useFrame(() => {
     frame.current++;
     if (frame.current === 1) invalidate();
@@ -392,21 +413,40 @@ export default function FloatingSandbox({scenario,state,visible=true,resetKey=0,
     const timer=window.setTimeout(()=>setRebuilding(false),TIMES.end*1000+400);
     return()=>window.clearTimeout(timer);
   },[expanded,reduced]);
-  const [robotGate,setRobotGate]=useState<"idle"|"done">("idle");
+  const [robotGate,setRobotGate]=useState<"early"|"late"|"passed"|"failed">("early");
+  const [robotBundle,setRobotBundle]=useState<RobotBundle|null>(null);
+  const [robotRetiring,setRobotRetiring]=useState(false);
   const wantsRobot=useMemo(()=>overview?robotTier(profile,reduced):"off",[overview,profile,reduced]);
   useEffect(()=>{if(reduced)setRobot("off");},[reduced]);
-  const onRobotSlow=useCallback(()=>setRobot(tier=>tier==="high"?"lite":"off"),[]);
+  // 60 fps → 30 fps → the robot dissolves again.
+  const onRobotSlow=useCallback(()=>{if(robot==="high")setRobot("lite");else setRobotRetiring(true);},[robot]);
+  const onRobotRetired=useCallback(()=>setRobot("off"),[]);
   const onRobotError=useCallback(()=>setRobot("off"),[]);
-  const onGate=useCallback((ok:boolean)=>{setRobotGate("done");if(ok)setRobot(wantsRobot);},[wantsRobot]);
+  // Its code, mesh and photographs are fetched together, while the scene's own layers arrive.
+  useEffect(()=>{
+    if(wantsRobot==="off")return;
+    let active=true;
+    loadRobot().then(bundle=>{if(active)setRobotBundle(bundle);},error=>{console.warn("VimRobo: continuing without the robot",error);if(active)setRobotGate("failed");});
+    return()=>{active=false;};
+  },[wantsRobot]);
+  // Devices that hesitate while the page is still loading get a second, longer test on the finished scene.
+  const onGate=useCallback((ok:boolean)=>setRobotGate(stage=>ok?"passed":stage==="early"?"late":"failed"),[]);
+  const robotStarted=useRef(false);
+  useEffect(()=>{
+    if(robotGate!=="passed"||!robotBundle||robotStarted.current)return;
+    robotStarted.current=true;
+    setRobot(wantsRobot);
+  },[robotGate,robotBundle,wantsRobot]);
   const previewReady=!!assets?.map&&(assets?.environment?.pointCount??0)>=40000&&assets.scan.pointCount>=16000;
-  // The robot never competes with the real scene for bandwidth: it waits for the detail layers.
   const detailReady=(assets?.environment?.pointCount??0)>=400000&&(assets?.scan.pointCount??0)>=80000&&(assets?.map?.width??0)>=2048;
+  const [pageVisible,setPageVisible]=useState(()=>!document.hidden);
+  const gating=wantsRobot!=="off"&&visible&&pageVisible&&(robotGate==="early"?previewReady:robotGate==="late"&&detailReady);
+  useEffect(()=>{if(overview&&(previewReady||loadFailed))markHeroSettled();},[overview,previewReady,loadFailed]);
   const [lost,setLost]=useState(false);
   const [dragging,setDragging]=useState(false);
   const [detailRequested,setDetailRequested]=useState(false);
   const [frameworkHovered,setFrameworkHovered]=useState(false);
   const [frameworkFocused,setFrameworkFocused]=useState(false);
-  const [pageVisible,setPageVisible]=useState(()=>!document.hidden);
   const dockRef=useRef<HTMLDivElement>(null);
   const overlays=useRef(new Map<string,HTMLButtonElement>()).current;
   const handleDrag=useCallback((value:boolean)=>{
@@ -426,9 +466,9 @@ export default function FloatingSandbox({scenario,state,visible=true,resetKey=0,
     const apply=(patch:Partial<SceneAssets>)=>{if(active)setAssets(current=>current?mergeSceneAssets(current,patch):current);};
     const keepPreview=(error:unknown)=>console.warn("VimRobo: keeping the loaded scene while detail is unavailable",error);
     const cancel=scheduleSceneDetail(()=>{
-      loadEnvironmentDetail(true).then(environment=>apply({environment,pointSize:.016})).catch(keepPreview);
-      loadScanDetail(false).then(scan=>apply({scan})).catch(keepPreview);
       loadMapDetail(true).then(map=>apply({map})).catch(keepPreview);
+      loadScanDetail(false).then(scan=>apply({scan})).catch(keepPreview);
+      loadEnvironmentDetail(true).then(environment=>apply({environment,pointSize:.016})).catch(keepPreview);
     });
     return()=>{active=false;cancel();};
   },[previewReady,scene,overview,visible,pageVisible,profile]);
@@ -467,10 +507,10 @@ export default function FloatingSandbox({scenario,state,visible=true,resetKey=0,
       onCreated={({gl})=>{gl.setClearColor("#0c181a",0);gl.domElement.addEventListener("webglcontextlost",e=>{e.preventDefault();setLost(true);},{once:true});}}
     >
       <ambientLight intensity={1.5}/><directionalLight position={[3,10,7]} intensity={2}/>
-      <AmbientFrames enabled={visible&&pageVisible&&!reduced&&(!overview||expanded||rebuilding||robot!=="off")} smooth={robot==="high"}/>
-      {wantsRobot!=="off"&&robotGate==="idle"&&detailReady&&visible&&pageVisible&&expanded&&<RobotGate onReady={onGate}/>}
+      <AmbientFrames enabled={visible&&pageVisible&&!reduced&&(!overview||expanded||rebuilding||gating||robot!=="off")} smooth={robot==="high"||(gating&&wantsRobot==="high")}/>
+      {gating&&<RobotGate key={robotGate} frames={robotGate==="early"?24:36} onReady={onGate}/>}
       {import.meta.env.DEV&&<SceneTelemetry/>}
-      {assets && <><SceneContent scenario={scenario} state={state} expanded={expanded} layers={layers} overlays={overlays} reduced={reduced} assets={assets} overview={overview} dockRef={dockRef} visible={visible&&pageVisible} robot={robot} onRobotSlow={onRobotSlow} onRobotError={onRobotError} focus={focus} photosReady={detailReady&&!profile.saveData}/><FirstFrame onReady={onReady}/></>}
+      {assets && <><SceneContent scenario={scenario} state={state} expanded={expanded} layers={layers} overlays={overlays} reduced={reduced} assets={assets} overview={overview} dockRef={dockRef} visible={visible&&pageVisible} robot={robot} robotBundle={robotBundle} robotRetiring={robotRetiring} onRobotSlow={onRobotSlow} onRobotRetired={onRobotRetired} onRobotError={onRobotError} focus={focus} photosReady={previewReady&&!profile.saveData} settled={detailReady}/><FirstFrame onReady={onReady}/></>}
       <CameraRig resetKey={resetKey+cameraReset} reduced={reduced} overview={overview} onDrag={handleDrag}/>
     </Canvas>
     </div>

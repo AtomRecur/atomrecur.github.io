@@ -7,3 +7,4 @@ dist/
 private/
 qa/
 .env*
+dist-server/

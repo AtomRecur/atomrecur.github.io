@@ -1,23 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import type { RefObject } from "react";
 import type { LayerScene } from "../data/layerScene";
-import { cached, gunzipped, mapImage } from "../engine/sceneAssets";
 import frames from "../data/robotFrames.json";
-import { buildPath, decodeRobot, FrameGovernor, poseRobot, ROBOT_BONES, robotSpot, robotWave, strideRate } from "../engine/robotDog";
+import { buildPath, FrameGovernor, poseRobot, ROBOT_BONES, robotSpot, robotWave, strideRate } from "../engine/robotDog";
 import type { RobotMesh, RobotTier } from "../engine/robotDog";
 import { robotPlace } from "../engine/relationGraph";
+
+export { decodeRobot } from "../engine/robotDog";
 
 const SPEED = .95;                 // scene units per second (about 50 s per lap)
 const GROUND = .05;
 const MEMORY = { from: .06, to: 2.55 };
-
-/** ~29 KB mesh and ~13 KB of small photographs, requested only after the real scene is on screen. */
-const loadRobot = () => cached("robot", async () => {
-  const [mesh, photos] = await Promise.all([gunzipped("robot/dog.vdg.gz", "low"), mapImage("robot/frames.webp", "low")]);
-  return { mesh: decodeRobot(mesh), photos };
-});
 
 const bodyVertex = `
   uniform mat4 uBones[${ROBOT_BONES}];
@@ -138,7 +133,8 @@ const cardFragment = `
 
 const additive = { transparent: true, depthWrite: false, depthTest: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide, toneMapped: false } as const;
 
-function Robot({ scene, mesh, photos, spread, tier, onTooSlow, onError }: { scene: LayerScene; mesh: RobotMesh; photos: HTMLImageElement; spread: RefObject<number>; tier: RobotTier; onTooSlow: () => void; onError: () => void }) {
+/** The walking robot. Its mesh and photographs come decoded, see engine/robotAssets. */
+export default function RobotDog({ scene, mesh, photos, spread, tier, settled, retiring, onTooSlow, onRetired, onError }: { scene: LayerScene; mesh: RobotMesh; photos: HTMLImageElement; spread: RefObject<number>; tier: RobotTier; settled: boolean; retiring: boolean; onTooSlow: () => void; onRetired: () => void; onError: () => void }) {
   const path = useMemo(() => buildPath(scene.route), [scene.route]);
   const root = useRef<THREE.Group>(null);
   const bones = useMemo(() => new Float32Array(ROBOT_BONES * 16), []);
@@ -197,21 +193,33 @@ function Robot({ scene, mesh, photos, spread, tier, onTooSlow, onError }: { scen
   }, [mesh, photos, path, scene.route.length, bones]);
   useEffect(() => () => { Object.values(gpu.G).forEach(g => g.dispose()); Object.values(gpu.M).forEach(m => m.dispose()); gpu.map.dispose(); robotWave.value[3] = robotSpot.value[3] = robotPlace.presence = 0; }, [gpu]);
   const invalidate = useThree(s => s.invalidate);
-  const sim = useRef({ time: 0, s: .8, gait: 0, age: 0, burst: -1 });
+  const sim = useRef({ time: 0, s: .8, gait: 0, age: 0, burst: -1, gone: 0 });
   const point = useMemo(() => ({ x: 0, z: 0, hx: 1, hz: 0 }), []);
-  const governor = useMemo(() => new FrameGovernor(tier === "high" ? 30 : 60), [tier]);
+  // While the page is still loading, a few slow frames say little about the device; the finished scene counts.
+  const governor = useMemo(() => new FrameGovernor(tier === "high" ? 30 : 60, settled ? 24 : 72), [tier, settled]);
   const last = useRef(0);
+  // Its shaders compile in the background; the robot only starts once they are done, so nothing stutters.
+  const compiled = useRef(false);
+  const renderer = useThree(s => s.gl), world = useThree(s => s.scene), view = useThree(s => s.camera);
+  useLayoutEffect(() => {
+    let active = true;
+    const done = () => { if (active) { compiled.current = true; invalidate(); } };
+    renderer.compileAsync(root.current!, view, world).then(done, done);
+    return () => { active = false; };
+  }, [renderer, view, world, gpu, invalidate]);
   useFrame(({ camera, gl }, delta) => {
+    if (!compiled.current) return;
     const S = sim.current, v = spread.current, shown = 1, up = Math.max(0, Math.min(1, (v - .12) / .5)), dt = Math.min(delta, .05);
     if (root.current) root.current.visible = shown > .002;
     if (shown <= .002) { robotWave.value[3] = robotSpot.value[3] = 0; last.current = 0; return; }
     const now = performance.now();
-    if (last.current && governor.push(now - last.current)) { onTooSlow(); return; }
+    if (!retiring && last.current && governor.push(now - last.current)) { onTooSlow(); return; }
+    if (retiring && (S.gone += Math.min(delta, .25) / .6) >= 1) { onRetired(); return; }
     last.current = now;
     const zoom = (camera as THREE.OrthographicCamera).zoom, k = Math.max(2.7, 56 / (zoom * .7));
     S.time += dt; S.age += dt; S.s += SPEED * dt; S.gait += dt * strideRate(SPEED / k);
     if (S.s > path.length - .4) { S.s = .4; S.age = 0; }
-    const born = Math.min(1, S.age / 1.1), leaving = Math.min(1, Math.max(0, (path.length - .4 - S.s) / SPEED / .9)), live = Math.min(born, leaving) * shown;
+    const born = Math.min(1, S.age / 1.1, 1 - S.gone), leaving = Math.min(1, Math.max(0, (path.length - .4 - S.s) / SPEED / .9)), live = Math.min(born, leaving) * shown;
     path.at(S.s, point);
     poseRobot(bones, point, GROUND, k, S.gait, SPEED / k, S.time);
     const U = gpu.U, lift = MEMORY.from + (MEMORY.to - MEMORY.from) * v;
@@ -250,7 +258,7 @@ function Robot({ scene, mesh, photos, spread, tier, onTooSlow, onError }: { scen
     invalidate();
     return () => { gl.debug.onShaderError = previous; };
   }, [gl, invalidate, onError]);
-  return <group ref={root}>
+  return <group ref={root} visible={false}>
     <mesh geometry={gpu.G.quad} material={gpu.M.ground} frustumCulled={false} renderOrder={20} />
     <mesh geometry={gpu.G.trail} material={gpu.M.trail} frustumCulled={false} renderOrder={21} />
     <points geometry={gpu.G.nodes} material={gpu.M.nodes} frustumCulled={false} renderOrder={22} />
@@ -258,16 +266,4 @@ function Robot({ scene, mesh, photos, spread, tier, onTooSlow, onError }: { scen
     <mesh geometry={gpu.G.beam} material={gpu.M.beam} frustumCulled={false} renderOrder={24} />
     <mesh geometry={gpu.G.card} material={gpu.M.card} frustumCulled={false} renderOrder={25} />
   </group>;
-}
-
-/** Downloads the robot in idle time, after the real scene is on screen. A failure only means no robot. */
-export default function RobotDog(props: { scene: LayerScene; spread: RefObject<number>; tier: RobotTier; onTooSlow: () => void; onError: () => void }) {
-  const { onError } = props;
-  const [assets, setAssets] = useState<{ mesh: RobotMesh; photos: HTMLImageElement } | null>(null);
-  useEffect(() => {
-    let active = true;
-    loadRobot().then(value => { if (active) setAssets(value); }).catch(error => { console.warn("VimRobo: continuing without the robot", error); if (active) onError(); });
-    return () => { active = false; };
-  }, [onError]);
-  return assets ? <Robot {...props} {...assets} /> : null;
 }

@@ -1,15 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+function watchReducedMotion(notify: () => void) {
+  const query = window.matchMedia(REDUCED_MOTION);
+  query.addEventListener("change", notify);
+  return () => query.removeEventListener("change", notify);
+}
+/** The pre-rendered page knows no preference; the browser's own takes over as soon as React attaches. */
 export function useReducedMotion() {
-  const [reduced, set] = useState(
-    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    const q = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const listener = () => set(q.matches);
-    q.addEventListener("change", listener);
-    return () => q.removeEventListener("change", listener);
-  }, []);
-  return reduced;
+  return useSyncExternalStore(watchReducedMotion, () => window.matchMedia(REDUCED_MOTION).matches, () => false);
 }
 export function useVisibility<T extends HTMLElement>(margin = "160px") {
   const ref = useRef<T>(null);

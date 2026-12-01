@@ -10,6 +10,7 @@
  * centred in the viewport and showing faintly through the translucent cards.
  */
 import { heroFraming } from "./heroFraming";
+import { heroSettled } from "./heroSettled";
 
 type SceneId = "hero" | "pageWord" | "scatter";
 type Rect = { left: number; top: number; width: number; height: number };
@@ -166,14 +167,18 @@ export function startParticleField(canvas: HTMLCanvasElement, reduced: boolean) 
     order[i] = i;
   }
   const scale = mobile ? .45 : 1;
-  const scenes: Record<SceneId, Scene> = {
-    hero: heroScene(Math.round(450 * scale)),
-    pageWord: wordmarkScene(Math.round(3100 * scale)),
-    scatter: SCATTER,
-  };
+  // The wordmark only appears below the hero; building it here would hold up the hero's start.
+  const hero = heroScene(Math.round(450 * scale));
+  let wordmark: Scene | null = null;
+  const buildWordmark = () => (wordmark = wordmarkScene(Math.round(3100 * scale)));
+  const sceneFor = (id: SceneId) => id === "hero" ? hero : id === "scatter" ? SCATTER : wordmark ?? buildWordmark();
+  void heroSettled.then(() => {
+    const idle = window.requestIdleCallback ?? ((callback: () => void) => window.setTimeout(callback, 600));
+    idle(() => { if (!wordmark) buildWordmark(); });
+  });
   // Rebuild the wordmark once the display font is ready.
   document.fonts?.load('italic 900 100px "VimRobo Display"').then(() => {
-    scenes.pageWord = wordmarkScene(Math.round(3100 * scale));
+    if (wordmark) buildWordmark();
   }).catch(() => {});
 
   let active: SceneId | null = null;
@@ -186,8 +191,8 @@ export function startParticleField(canvas: HTMLCanvasElement, reduced: boolean) 
   const pinned = params?.get("field") as SceneId | null | undefined;
   const snap = !!params?.has("snap");
   const pick = (t: number): SceneId => {
-    const hero = document.querySelector("#explorer")?.getBoundingClientRect();
-    const inHero = !hero || hero.bottom > H * .5;
+    const explorer = document.querySelector("#explorer")?.getBoundingClientRect();
+    const inHero = !explorer || explorer.bottom > H * .5;
     const next = inHero ? "hero" : "page";
     if (next !== region) { region = next; since = t; }
     if (pinned) return pinned;
@@ -212,7 +217,7 @@ export function startParticleField(canvas: HTMLCanvasElement, reduced: boolean) 
         if (!first) { const a = rand(0, TAU), k = rand(2, 7); vx[i] += Math.cos(a) * k; vy[i] += Math.sin(a) * k; }
       }
     }
-    const scene = scenes[active];
+    const scene = sceneFor(active);
     light.fill(1);
     scene.place(t, target, W, H, light);
     ctx.clearRect(0, 0, W, H);

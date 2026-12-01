@@ -2,12 +2,14 @@ import type { LayerScene } from "../data/layerScene";
 import { decodePointCloud } from "./pointCloud";
 import type { PointCloud } from "./pointCloud";
 import shell from "../data/sceneShell.json";
+import { takeEarly } from "./earlyData";
+import { downloads, RANK } from "./downloadQueue";
 
 export interface SceneAssets {
   scene: LayerScene;
   environment?: PointCloud;
   scan: PointCloud;
-  map: HTMLImageElement | null;
+  map: HTMLImageElement | ImageBitmap | null;
   pointSize: number;
 }
 
@@ -33,6 +35,8 @@ export function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
 async function bytes(path: string, priority: RequestPriority = "high") {
   const url = sceneAssetURL(path);
   let failure: unknown;
+  const early = takeEarly(path);
+  if (early) try { return await early; } catch { /* ask again below */ }
   for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), priority === "low" ? 180_000 : 30_000);
@@ -63,8 +67,12 @@ export async function gunzipped(path: string, priority: RequestPriority) {
     return buffer;
 }
 
+let decode: (buffer: ArrayBuffer) => PointCloud | Promise<PointCloud> = decodePointCloud;
+/** The scene installs a worker-backed decoder for its large layers (engine/decodeWorker). */
+export const setPointCloudDecoder = (decoder: typeof decode) => { decode = decoder; };
+
 function cloud(file: string, priority: RequestPriority = "auto") {
-  return cached(file, async () => decodePointCloud(await gunzipped(optimized + file, priority)));
+  return cached(file, async () => decode(await gunzipped(optimized + file, priority)));
 }
 
 export function mapImage(path: string, priority: RequestPriority = "auto") {
@@ -118,9 +126,31 @@ export function loadPreviewParts(overview: boolean, apply: (patch: Partial<Scene
   return Promise.all([
     cloud("environment-preview.vpc.gz").then(environment => apply({ environment })),
     cloud("scan-preview.vpc.gz").then(scan => apply({ scan })),
-    mapImage(optimized + "map-preview.webp").then(map => apply({ map })),
+    mapTexture(optimized + "map-preview.webp").then(map => apply({ map })),
   ]);
 }
+
+const chromium = () => !!(navigator as Navigator & { userAgentData?: { brands: { brand: string }[] } }).userAgentData?.brands.some(({ brand }) => brand === "Chromium");
+/**
+ * A map ready to become a texture. Uploading an <img> makes the browser decode and flip it again on
+ * the page's own thread; a flipped bitmap skips that. Chromium's bitmaps hold exactly the same
+ * bytes (WebKit's lose precision under transparency), so only Chromium takes this path.
+ */
+function mapTexture(path: string, priority: RequestPriority = "auto"): Promise<HTMLImageElement | ImageBitmap> {
+  if (typeof createImageBitmap !== "function" || !chromium()) return mapImage(path, priority);
+  return cached("bitmap:" + path, async () => {
+    const blob = new Blob([await bytes(path, priority)], { type: "image/webp" });
+    return createImageBitmap(blob, { imageOrientation: "flipY", premultiplyAlpha: "none", colorSpaceConversion: "none" });
+  }).catch(() => mapImage(path, priority));
+}
+
+let previewArrivals = 0;
+let announceNearlyDone: () => void;
+/** Resolves when all but the last (largest) preview part have arrived. */
+export const previewNearlyDone = new Promise<void>(resolve => { announceNearlyDone = resolve; });
+/** When the next files may be asked for: with the preview where every answer is slow to begin, otherwise behind it. */
+export const behindPreview = () => window.vimroboCold ? Promise.resolve() : previewNearlyDone;
+const arrived = <T,>(part: Promise<T>) => { const count = () => { if (++previewArrivals >= 2) announceNearlyDone(); }; part.then(count, count); return part; };
 
 /** All small first-view assets start together, before the Three.js chunk arrives. */
 export function loadScenePreview(overview = true): Promise<SceneAssets> {
@@ -131,17 +161,26 @@ export function loadScenePreview(overview = true): Promise<SceneAssets> {
         map: await mapImage("capture/" + scene.baseMap), pointSize: .022 };
     }
     const [environment, scan, map] = await Promise.all([
-      cloud("environment-preview.vpc.gz"),
-      cloud("scan-preview.vpc.gz"),
-      mapImage(optimized + "map-preview.webp"),
+      arrived(cloud("environment-preview.vpc.gz")),
+      arrived(cloud("scan-preview.vpc.gz")),
+      arrived(mapTexture(optimized + "map-preview.webp")),
     ]);
     return { ...createSceneShell(), environment, scan, map };
   });
 }
 
-export const loadEnvironmentDetail = (mobile: boolean) => cloud(mobile ? "environment-mobile.vpc.gz" : "environment-full.vpc.gz", "low");
-export const loadScanDetail = (full = true) => cloud(full ? "scan-full.vpc.gz" : "scan-mid.vpc.gz", "low");
-export const loadMapDetail = (mobile: boolean) => mapImage(optimized + (mobile ? "map-mid.webp" : "map-full.webp"), "low");
+const detail = <T,>(file: string, load: () => Promise<T>, rank: number, bytes: number) => cached("detail:" + file, () => downloads.add(load, rank, bytes));
+const detailCloud = (file: string, rank: number, bytes: number) => detail(file, () => cloud(file, "low"), rank, bytes);
+const detailMap = (file: string, bytes: number) => detail(file, () => mapTexture(optimized + file, "low"), RANK.map, bytes);
+export const loadEnvironmentDetail = (mobile: boolean) => mobile ? detailCloud("environment-mobile.vpc.gz", RANK.environment, 2_516_000) : detailCloud("environment-full.vpc.gz", RANK.environment, 7_299_000);
+export const loadScanDetail = (full = true) => full ? detailCloud("scan-full.vpc.gz", RANK.scan, 1_248_000) : detailCloud("scan-mid.vpc.gz", RANK.scan, 338_000);
+export const loadMapDetail = (mobile: boolean) => mobile ? detailMap("map-mid.webp", 583_000) : detailMap("map-full.webp", 1_796_000);
+
+/** Puts the detail layers in line as soon as the preview is nearly there; the scene picks them up once it draws. */
+export function prefetchDetail() {
+  if (deviceProfile().saveData) return;
+  for (const layer of [loadMapDetail(true), loadScanDetail(false), loadEnvironmentDetail(true)]) (layer as Promise<unknown>).catch(() => {});
+}
 
 export function deviceProfile() {
   const device = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean; effectiveType?: string } };

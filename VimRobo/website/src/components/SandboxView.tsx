@@ -1,10 +1,17 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import { Component, useCallback, useEffect, useRef, useState } from "react";
+import type { ComponentProps, ComponentType, CSSProperties, ReactNode } from "react";
 import { RotateCcw } from "lucide-react";
 import { useVisibility } from "../hooks";
-import { loadScenePreview } from "../engine/sceneAssets";
+import { behindPreview, loadScenePreview, prefetchDetail, previewNearlyDone } from "../engine/sceneAssets";
+import { prefetchRobot } from "../engine/robotAssets";
 import { heroFraming } from "../engine/heroFraming";
-const Sandbox = lazy(() => import("./FloatingSandbox"));
+import { markHeroSettled } from "../engine/heroSettled";
+
+type SandboxProps = ComponentProps<typeof import("./FloatingSandbox").default>;
+// Imported by hand instead of through lazy(): React holds a lazy component back for up to
+// 300 ms after its fallback was shown, which delayed the live scene on ordinary connections.
+let loadedSandbox: ComponentType<SandboxProps> | null = null;
+const loadSandbox = () => import("./FloatingSandbox").then(module => (loadedSandbox = module.default));
 
 class SceneBoundary extends Component<{ children: ReactNode; onError: () => void }, { error: boolean }> {
   state = { error: false };
@@ -16,15 +23,29 @@ class SceneBoundary extends Component<{ children: ReactNode; onError: () => void
   render() { return this.state.error ? null : this.props.children; }
 }
 
-export default function SandboxView(props: React.ComponentProps<typeof Sandbox>) {
+export default function SandboxView(props: SandboxProps) {
   const { ref, visible, everVisible } = useVisibility<HTMLDivElement>();
   const shouldMount = !!props.hero || everVisible;
+  const inView = useRef(false);
+  inView.current = visible;
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const ready = useCallback(() => setStatus("ready"), []);
-  const failed = useCallback(() => setStatus("error"), []);
+  const failed = useCallback(() => { setStatus("error"); markHeroSettled(); }, []);
+  const [Sandbox, setSandbox] = useState<ComponentType<SandboxProps> | null>(() => loadedSandbox);
   useEffect(() => {
-    if (shouldMount) void loadScenePreview(!!props.overview).catch(() => {});
-  }, [shouldMount, props.overview]);
+    if (!shouldMount) return;
+    let active = true;
+    void loadScenePreview(!!props.overview).catch(() => {});
+    if (props.overview) {
+      void behindPreview().then(prefetchRobot);
+      void previewNearlyDone.then(() => { if (active && inView.current && !document.hidden) prefetchDetail(); });
+    }
+    loadSandbox().then(component => { if (active) setSandbox(() => component); }, error => {
+      console.warn("VimRobo interactive scene is unavailable", error);
+      if (active) failed();
+    });
+    return () => { active = false; };
+  }, [shouldMount, props.overview, failed]);
   // The hero poster and overlays follow the same box the camera fits the scene into.
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   useEffect(() => {
@@ -35,15 +56,24 @@ export default function SandboxView(props: React.ComponentProps<typeof Sandbox>)
     return () => observer.disconnect();
   }, [props.hero, ref]);
   const framing = size ? heroFraming(size.width, size.height) : null;
-  const box = framing?.box ?? null;
+  const box = framing?.box ?? null, placed = !!box;
   const frameVars = framing ? { "--scene-top": `${framing.box.top}px`, "--scene-height": `${framing.box.height}px`, "--scene-shift": `${framing.offsetX}px` } as CSSProperties : undefined;
+  // The poster fades in once it is placed and loaded. In the pre-rendered page the inline script
+  // in index.html (src/boot.ts) has usually done this already, long before React attaches.
+  const poster = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const image = poster.current;
+    if (!image || !placed) return;
+    const show = () => { image.dataset.shown = ""; };
+    if (image.complete && image.naturalWidth) return show();
+    image.addEventListener("load", show, { once: true });
+    return () => image.removeEventListener("load", show);
+  }, [placed]);
   return <div className="sandbox-canvas" ref={ref} data-scene-status={status} aria-busy={status === "loading"} style={frameVars}>
-    {props.hero && box && status !== "error" && <img style={{ left: box.left, top: box.top, width: box.width, height: box.height }} className="scene-poster" src={`${import.meta.env.BASE_URL}hero-poster.webp`} alt="" aria-hidden="true" decoding="async" fetchPriority="high" draggable={false}/>}
+    {props.hero && status !== "error" && <img ref={poster} style={box ? { left: box.left, top: box.top, width: box.width, height: box.height } : undefined} className="scene-poster" src={`${import.meta.env.BASE_URL}hero-poster.webp`} alt="" aria-hidden="true" decoding="async" fetchPriority="high" draggable={false}/>}
     <div className="sandbox-live">
       <SceneBoundary onError={failed}>
-        <Suspense fallback={null}>
-          {shouldMount && <Sandbox {...props} visible={visible} onReady={ready} />}
-        </Suspense>
+        {shouldMount && Sandbox && <Sandbox {...props} visible={visible} onReady={ready} />}
       </SceneBoundary>
     </div>
     {status === "loading" && <div className="scene-status" role="status"><span className="scene-progress"/><span>Loading interactive view</span></div>}

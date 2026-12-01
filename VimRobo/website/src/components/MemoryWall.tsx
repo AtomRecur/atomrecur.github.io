@@ -3,6 +3,8 @@ import type { CSSProperties } from "react";
 import wall from "../data/memoryWall.json";
 import { useReducedMotion } from "../hooks";
 import { heroFraming } from "../engine/heroFraming";
+import { behindPreview } from "../engine/sceneAssets";
+import { RANK, warmImage } from "../engine/downloadQueue";
 
 /**
  * The hero backdrop: rows of recorded frames drifting past, each one a memory.
@@ -21,15 +23,26 @@ function insideSandbox(x: number, y: number) {
   return inside;
 }
 
+// Absolute URL: a relative url() inside a custom property resolves against the
+// stylesheet that uses it (assets/), not the page.
+const hd = () => window.matchMedia("(min-width: 761px)").matches; // desktop gets the 4x atlas
+const atlasURL = () => new URL(`${import.meta.env.BASE_URL}memory-wall/${hd() ? "atlas-hd" : "atlas"}.webp`, document.baseURI).href;
+const atlasStyle = () => ({ "--atlas": `url("${atlasURL()}")` }) as CSSProperties;
+
 export default function MemoryWall() {
   const ref = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(false);       // its turn has come: the tiles ask for the atlas
+  const [loaded, setLoaded] = useState(false);     // the atlas is there: frames can be recalled
   // Let the poster and 3D scene go first; the wall is atmosphere.
   useEffect(() => {
-    const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 600));
-    const id = idle(() => setReady(true));
-    return () => (window.cancelIdleCallback ?? window.clearTimeout)(id as number);
+    let active = true;
+    const start = () => { if (active) setReady(true); };
+    const done = () => { if (active) setLoaded(true); };
+    let timer = 0;
+    const patience = new Promise<void>(resolve => { timer = window.setTimeout(resolve, 8000); });
+    void Promise.race([behindPreview(), patience]).then(() => { if (active) void warmImage(atlasURL(), RANK.wall, hd() ? 931_000 : 241_000, start).then(done); });
+    return () => { active = false; window.clearTimeout(timer); };
   }, []);
 
   const rows = useMemo(() => Array.from({ length: ROWS }, (_, r) => {
@@ -39,7 +52,7 @@ export default function MemoryWall() {
 
   useEffect(() => {
     const root = ref.current;
-    if (!root || reduced || !ready) return;
+    if (!root || reduced || !loaded) return;
     let timer = 0;
     const recall = () => {
       timer = window.setTimeout(recall, 1100 + Math.random() * 900);
@@ -66,16 +79,12 @@ export default function MemoryWall() {
     };
     timer = window.setTimeout(recall, 1800);
     return () => window.clearTimeout(timer);
-  }, [reduced, ready]);
+  }, [reduced, loaded]);
 
   // Positions are in the layout's logical 144 × 108 tile grid; the atlas image itself is
   // smaller and is stretched to fit (see .memory-tile background-size).
   const { columns } = wall, tw = 144, th = 108;
-  // Absolute URL: a relative url() inside a custom property resolves against the
-  // stylesheet that uses it (assets/), not the page.
-  const hd = window.matchMedia("(min-width: 761px)").matches; // desktop gets the 4x atlas
-  const atlas = { "--atlas": `url("${new URL(`${import.meta.env.BASE_URL}memory-wall/${hd ? "atlas-hd" : "atlas"}.webp`, document.baseURI).href}")` } as CSSProperties;
-  return <div className={`memory-wall${ready ? " is-ready" : ""}`} ref={ref} style={atlas} aria-hidden="true">
+  return <div className={`memory-wall${ready ? " is-ready" : ""}`} ref={ref} style={ready ? atlasStyle() : undefined} aria-hidden="true">
     <div className="memory-rows">
     {rows.map((row, r) => (
       <div className="memory-row" key={r} style={{ "--row-duration": `${row.duration}s`, "--row-offset": `${row.offset}s`, animationDirection: row.reverse ? "reverse" : "normal" } as CSSProperties}>

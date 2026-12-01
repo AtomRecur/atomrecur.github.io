@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Maximize2, Pause, Play } from "lucide-react";
+import { heroSettled } from "../engine/heroSettled";
+import { downloads, RANK, warmImage } from "../engine/downloadQueue";
 import { useReducedMotion, useVisibility } from "../hooks";
 
 const base = import.meta.env.BASE_URL;
@@ -16,13 +18,31 @@ export default function TeaserFilm() {
   const [paused, setPaused] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
+  // Just below the fold, and on tall screens already near. The poster follows the hero's first real
+  // view; the film waits until the hero has everything, or for the first sign that someone is coming.
+  const [posterReady, setPosterReady] = useState(false);
+  const [filmReady, setFilmReady] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const showPoster = () => { if (active) setPosterReady(true); };
+    const allowFilm = () => { if (active) setFilmReady(true); };
+    void heroSettled.then(() => {
+      void warmImage(`${base}teaser/poster.webp`, RANK.poster, 81_000).then(showPoster);
+      void downloads.add(async () => {}, RANK.idle).then(allowFilm);
+    });
+    const timer = window.setTimeout(showPoster, 8000);
+    if (window.scrollY > 0 || (ref.current?.getBoundingClientRect().top ?? 0) < window.innerHeight) allowFilm();
+    window.addEventListener("scroll", allowFilm, { once: true, passive: true });
+    return () => { active = false; window.clearTimeout(timer); window.removeEventListener("scroll", allowFilm); };
+  }, [ref]);
+  const wanted = everVisible && filmReady;
 
   useEffect(() => {
     const element = video.current;
     if (!element) return;
-    if (visible && !paused && !reduced) element.play().catch(() => setPlaying(false));
+    if (visible && wanted && !paused && !reduced) element.play().catch(() => setPlaying(false));
     else element.pause();
-  }, [visible, paused, reduced, everVisible]);
+  }, [visible, wanted, paused, reduced]);
 
   const toggle = () => {
     const element = video.current;
@@ -42,8 +62,8 @@ export default function TeaserFilm() {
     <div className="teaser-frame" ref={ref} data-reveal data-playing={playing}>
       <video
         ref={video}
-        src={everVisible ? `${base}teaser/vimrobo-teaser.mp4` : undefined}
-        poster={`${base}teaser/poster.webp`}
+        src={wanted ? `${base}teaser/vimrobo-teaser.mp4` : undefined}
+        poster={wanted || posterReady ? `${base}teaser/poster.webp` : undefined}
         width={1920}
         height={1080}
         muted

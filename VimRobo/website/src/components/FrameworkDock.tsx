@@ -1,7 +1,6 @@
 import { Network, Radar, Scan } from "lucide-react";
 import type { CSSProperties, RefObject } from "react";
 import { layerStyles } from "../data/layerScene";
-import "./FrameworkDock.css";
 
 const icons = [Scan, Radar, Network];
 

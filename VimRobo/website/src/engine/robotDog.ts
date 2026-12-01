@@ -142,23 +142,15 @@ export const robotWave = { value: [0, 0, 0, 0] as [number, number, number, numbe
 /** Where the recorded points make room for the robot: x, z, radius, presence. */
 export const robotSpot = { value: [0, 0, 1, 0] as [number, number, number, number] };
 
-/** Who gets the robot, judged before anything is downloaded. */
-export function robotTier(profile: { compact: boolean; saveData: boolean }, reduced: boolean): RobotTier {
-  if (reduced || profile.saveData) return "off";
-  const device = navigator as Navigator & { deviceMemory?: number };
-  if ((device.deviceMemory ?? 8) <= 2 || (navigator.hardwareConcurrency ?? 8) <= 2) return "off";
-  return profile.compact || (navigator.hardwareConcurrency ?? 8) < 6 ? "lite" : "high";
-}
-
 /** Steps the quality down, never up, when frames take too long. */
 export class FrameGovernor {
   private slow = 0; private seen = 0;
-  constructor(private readonly budgetMs: number) {}
+  constructor(private readonly budgetMs: number, private readonly patience = 24) {}
   /** Returns true when the current tier is too heavy for this device. */
   push(ms: number): boolean {
     if (ms > 400) return false;                   // tab switch or long task, not a render cost
     if (++this.seen < 20) return false;           // ignore shader compilation and the first frames
     this.slow = Math.max(0, this.slow + (ms > this.budgetMs ? 1 : -.5));
-    return this.slow > 24;
+    return this.slow > this.patience;
   }
 }

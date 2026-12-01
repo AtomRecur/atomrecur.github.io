@@ -50,4 +50,7 @@ test("the governor only reacts to sustained slowness", () => {
   const calm = new FrameGovernor(30); for (let i = 0; i < 600; i++) assert.equal(calm.push(i % 20 ? 16.7 : 60), false);
   const slow = new FrameGovernor(30); let fired = false; for (let i = 0; i < 80; i++) fired ||= slow.push(45); assert.equal(fired, true);
   const idle = new FrameGovernor(30); for (let i = 0; i < 200; i++) assert.equal(idle.push(900), false);
+  // while the page loads, one second of hesitation is not held against the device; three seconds are
+  const loading = new FrameGovernor(30, 72); for (let i = 0; i < 50; i++) assert.equal(loading.push(45), false);
+  fired = false; for (let i = 0; i < 80; i++) fired ||= loading.push(45); assert.equal(fired, true);
 });
