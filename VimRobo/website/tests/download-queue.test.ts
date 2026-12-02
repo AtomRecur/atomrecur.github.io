@@ -56,15 +56,16 @@ test("the line is judged from what has already been downloaded", () => {
   // the last file alone shows the line's speed; the slowest answer does not count
   assert.deepEqual(measureLine([file(10, 350, 10, 70_000), file(10, 340, 5, 30_000), file(10, 700, 10, 125_000), file(10, 360, 0, 0)]), { speed: 12_500, wait: 340 });
   const page = (trip: number, wait: number) => ({ connectStart: 5, secureConnectionStart: 5 + trip, connectEnd: 5 + 2 * trip, requestStart: 6 + 2 * trip, responseStart: 6 + 2 * trip + wait });
-  assert.equal(coldEdge(page(10, 400), { downlink: 10, rtt: 50 }), true);
-  assert.equal(coldEdge(page(80, 400), { downlink: 10, rtt: 100 }), true);
-  assert.equal(coldEdge(page(10, 400), undefined), true, "a browser without an estimate, close to the edge");
-  assert.equal(coldEdge(page(10, 400), { downlink: 1.5, rtt: 0 }), true, "Chrome before it has an estimate");
-  assert.equal(coldEdge(page(80, 400), { downlink: 1.5, rtt: 0 }), false);
-  assert.equal(coldEdge(page(80, 400), undefined), false, "a browser without an estimate, far away");
-  assert.equal(coldEdge(page(10, 15), { downlink: 10, rtt: 50 }), false, "the edge had it");
-  assert.equal(coldEdge(page(250, 255), { downlink: 10, rtt: 300 }), false, "far away is not cold");
-  assert.equal(coldEdge(page(10, 400), { downlink: 1.5, rtt: 50 }), false, "a slow line: in order");
-  assert.equal(coldEdge(page(10, 400), { downlink: 10, rtt: 50, saveData: true }), false);
-  assert.equal(coldEdge(undefined, { downlink: 10 }), false);
+  const desk = false, hand = true;
+  assert.equal(coldEdge(page(10, 400), { downlink: 10, rtt: 50 }, hand), true, "a quick line, known");
+  assert.equal(coldEdge(page(80, 400), { downlink: 10, rtt: 100 }, desk), true);
+  assert.equal(coldEdge(page(10, 400), { downlink: 1.65, rtt: 250 }, desk), true, "Chrome's default estimate on a desktop close to the edge");
+  assert.equal(coldEdge(page(10, 400), undefined, desk), true, "a browser without an estimate");
+  assert.equal(coldEdge(page(10, 400), { downlink: 1.65, rtt: 250 }, hand), false, "a phone might be on a slow network");
+  assert.equal(coldEdge(page(10, 400), undefined, hand), false);
+  assert.equal(coldEdge(page(80, 400), undefined, desk), false, "far away, nothing known");
+  assert.equal(coldEdge(page(10, 15), { downlink: 10, rtt: 50 }, desk), false, "the edge had it");
+  assert.equal(coldEdge(page(250, 255), { downlink: 10, rtt: 300 }, desk), false, "far away is not cold");
+  assert.equal(coldEdge(page(10, 400), { downlink: 10, rtt: 50, saveData: true }, desk), false);
+  assert.equal(coldEdge(undefined, { downlink: 10 }, desk), false);
 });

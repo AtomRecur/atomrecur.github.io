@@ -40,13 +40,14 @@ interface Link { downlink?: number; rtt?: number; saveData?: boolean }
 /**
  * Judged when only the page itself has arrived: did the edge have to ask the origin for it? GitHub Pages'
  * edges keep a file for ten minutes; after that every answer takes 0.3–0.6 s to begin, however quick the
- * line is. One round of requests less is then worth more than their order, unless the line is slow.
+ * line is. One round of requests less is then worth more than their order, unless the line is slow: that
+ * is known from the browser's own estimate when it is high (a fresh Chrome reports a low default), and
+ * otherwise assumed for handheld devices, which are often on a mobile network.
  */
-export function coldEdge(page: Navigation | undefined, link: Link | undefined): boolean {
+export function coldEdge(page: Navigation | undefined, link: Link | undefined, handheld: boolean): boolean {
   if (!page || link?.saveData) return false;
   const secure = page.secureConnectionStart || page.connectEnd;
   const trip = page.connectEnd > page.connectStart ? Math.max(secure - page.connectStart, page.connectEnd - secure) : link?.rtt ?? Infinity;
   if (page.responseStart - page.requestStart < trip + 120) return false;
-  // Without an estimate (other browsers; Chrome reports a low default and no round trip) being close has to do.
-  return link?.downlink !== undefined && link.rtt ? link.downlink >= 5 : trip <= 60;
+  return (link?.downlink ?? 0) >= 5 || (trip <= 60 && !handheld);
 }

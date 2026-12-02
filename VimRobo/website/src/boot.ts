@@ -26,6 +26,7 @@ if (canvas && poster) {
 // there the request goes out at once.
 const early = installEarlyData();
 const page = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-window.vimroboCold = coldEdge(page, (navigator as Navigator & { connection?: { downlink?: number; rtt?: number; saveData?: boolean } }).connection);
+const link = (navigator as Navigator & { connection?: { downlink?: number; rtt?: number; saveData?: boolean } }).connection;
+window.vimroboCold = coldEdge(page, link, matchMedia("(pointer: coarse)").matches);
 if (window.vimroboCold) early.start();
 else document.querySelector("link[data-early]")?.addEventListener("load", () => early.start(), { once: true });
